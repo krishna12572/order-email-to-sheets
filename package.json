@@ -1,0 +1,11 @@
+{
+  "name": "order-email-to-sheets",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Japanese/English order emails → Google Sheets with duplicate detection and needs-review flags (Google Apps Script)",
+  "scripts": {
+    "test": "node --test tests/parser.test.js",
+    "push": "clasp push"
+  },
+  "license": "MIT"
+}

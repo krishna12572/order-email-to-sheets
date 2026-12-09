@@ -1,0 +1,10 @@
+# clasp login credentials — never commit
+.clasprc.json
+# script ID of your own deployment
+.clasp.json
+# local secrets and real data
+.env
+*.local.*
+real-data/
+node_modules/
+.DS_Store
