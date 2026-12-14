@@ -59,7 +59,7 @@ The same design now runs inside the tool as **AI mode** (see below), using the G
 | 設定 / Settings | 「設定」タブで検索条件・通知先・0件通知を変更（エディタを開く必要なし） |
 | 監視 / Monitoring | 「状態」タブに最終実行・最終成功・件数を表示。エラー時・自動実行停止時・平日に注文0件の日はメールでお知らせ |
 | 安全性 / Safety | 同時実行ロック、件数・時間の上限（6分制限対策）、メールIDと注文データを同じ行に一括書き込み（途中停止でも重複しない）、列は見出し名で判定（列の並べ替えOK）、見出し行の自動修復 |
-| やらないこと / Never | 自動返信、金額の確定、推測による補完、添付ファイルの読み取り（標準版） |
+| やらないこと / Never | 自動返信、請求金額の確定（金額欄は商品マスタの単価×数量による参考値）、推測による補完 |
 
 ## 対応メール形式の例 / Example emails
 
@@ -109,7 +109,11 @@ With AI and PDF on, the demo gives 19 rows: the two sentence-style orders are re
 
 ### Dashboard (optional)
 
-Apps Script editor → デプロイ → 新しいデプロイ → 種類「ウェブアプリ」 → 次のユーザーとして実行: 自分 / アクセスできるユーザー: 自分のみ (or your Google Workspace domain for staff) → デプロイ, then open the URL.
+Apps Script editor → デプロイ → 新しいデプロイ → 種類「ウェブアプリ」 → 次のユーザーとして実行: 自分 → アクセスできるユーザー → デプロイ, then open the URL.
+
+- 自分のみ: only the owner (default, for testing).
+- **Staff access (Google Workspace):** choose 「<会社のドメイン> 内の全員」. Staff open the URL with their company account; the page reads and writes the sheet as the owner, so staff do not need edit access to the spreadsheet.
+- Free Gmail accounts cannot limit access to a domain; share the spreadsheet itself with staff instead.
 
 To stop automatic processing, run `stopAutomation()`. Run `setup()` again to restart (existing data and settings are kept).
 

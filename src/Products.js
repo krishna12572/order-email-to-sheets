@@ -11,7 +11,7 @@
  *  Otherwise the row is 要確認 with the closest candidates shown, e.g. the email says
  *  only 「ゴミ袋」 and the master has both 45L and 70L.
  *
- * Pure functions are tested in Node: tests/products.test.js.
+ * Pure functions are tested in Node: tests/ai.test.js (section "product master").
  */
 
 /** Normalized form used for comparing names. */

@@ -13,7 +13,7 @@ vm.createContext(ctx);
 for (const f of ['Config.js', 'Parser.js', 'Ai.js', 'Products.js', 'TestData.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src', f), 'utf8'), ctx, { filename: f });
 }
-const { aiClaudeRequest, aiParseClaudeResponse, parseOrderEmail, aiRoute, validateAiResult, aiGroundingProblems, aiParseResponse,
+const { normalizeOrderKey, aiClaudeRequest, aiParseClaudeResponse, parseOrderEmail, aiRoute, validateAiResult, aiGroundingProblems, aiParseResponse,
   buildProductMaster, matchProduct, applyProductMaster, normalizeProductName, SAMPLE_EMAILS, SAMPLE_PRODUCTS } = ctx;
 const REF = new Date('2026-12-09T13:57:00+09:00');
 const S = (i) => SAMPLE_EMAILS[i];
@@ -194,4 +194,14 @@ test('all demo emails: products the rules read are all in the sample master', ()
       assert.notStrictEqual(matchProduct(it.product, master).entry, null, `${S(i).name}: ${it.product}`);
     }
   }
+});
+
+// ---------------------------------------------------------------- duplicate key
+test('duplicate key: company/order number written differently still match', () => {
+  const k = normalizeOrderKey('株式会社サンプル商事', 'PO-1001');
+  assert.strictEqual(normalizeOrderKey('（株）サンプル商事', 'ＰＯ－１００１'), k);
+  assert.strictEqual(normalizeOrderKey('サンプル商事 ', 'po1001'), k);
+  assert.strictEqual(normalizeOrderKey('Example Trading Ltd.', 'PO-2001'), normalizeOrderKey('example trading', 'PO 2001'));
+  assert.notStrictEqual(normalizeOrderKey('サンプル商事', 'PO-1002'), k);
+  assert.strictEqual(normalizeOrderKey('サンプル商事', ''), '');
 });

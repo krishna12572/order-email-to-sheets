@@ -277,10 +277,7 @@ function loadKnownIds_(sheet, map) {
 
 /** "株式会社 サンプル" + "PO-1001" -> "株式会社サンプル|PO-1001". Empty order number -> '' (no check). */
 function orderKey_(company, orderNo) {
-  var no = String(orderNo || '').trim();
-  if (!no) return '';
-  var co = String(company || '').replace(/\s+/g, '').toLowerCase();
-  return co + '|' + no;
+  return normalizeOrderKey(company, orderNo); // Parser.js (tested)
 }
 
 function sendReviewSummary_(ss, settings, items) {

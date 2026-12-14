@@ -302,6 +302,21 @@ function parseOrderEmail(body, opts) {
 }
 
 // Allow Node tests to import these functions (ignored by Apps Script).
+/**
+ * Key for the duplicate-order check. The same order may be written differently
+ * (by the customer, or by the AI): 「株式会社サンプル商事」「（株）サンプル商事」「サンプル商事」,
+ * 「PO-1001」「ＰＯ１００１」. All give the same key. Returns '' without an order number.
+ */
+function normalizeOrderKey(company, orderNo) {
+  var no = String(orderNo || '').normalize('NFKC').toUpperCase().replace(/[\s\-‐－―ー_#＃.]/g, '');
+  if (!no) return '';
+  var co = String(company || '').normalize('NFKC').toLowerCase()
+    .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|\(株\)|\(有\)|\(同\)|㈱|㈲/g, '')
+    .replace(/\b(co|ltd|inc|corp|corporation|llc|limited|company)\b\.?/g, '')
+    .replace(/[\s.,、。・()\[\]「」]/g, '');
+  return co + '|' + no;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     parseOrderEmail: parseOrderEmail, parseQuantity: parseQuantity, parseDate: parseDate,
