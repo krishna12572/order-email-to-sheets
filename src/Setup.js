@@ -1,6 +1,6 @@
 /**
  * Setup.js — run setup() once per installation (safe to run again at any time).
- * Creates the spreadsheet (if needed), the 受注一覧 / 設定 / 状態 / ログ tabs,
+ * Creates the spreadsheet (if needed), the 受注一覧 / 設定 / 商品マスタ / 状態 / ログ tabs,
  * Gmail labels, status colors and the two timed triggers.
  * Existing data and settings are never overwritten.
  */
@@ -17,19 +17,11 @@ function setup() {
   var map = ensureHeader_(orders);
   applyStatusFormatting_(orders, map);
 
-  // Settings sheet (only created once, so staff edits are kept)
-  if (!ss.getSheetByName(CONFIG.SHEET_SETTINGS)) {
-    var st = ss.insertSheet(CONFIG.SHEET_SETTINGS);
-    st.getRange(1, 1, 4, 3).setValues([
-      ['項目', '値', '説明'],
-      ['検索条件', CONFIG.SEARCH_QUERY, '注文メールを探すGmailの検索条件（例：from:@example.co.jp subject:注文）'],
-      ['通知先メール', CONFIG.NOTIFY_EMAIL, '要確認・エラーのお知らせの送り先。空欄の場合はこのツールの所有者'],
-      ['注文0件の日に通知', CONFIG.NO_ORDER_ALERT ? 'はい' : 'いいえ', '平日に注文メールが1件もない場合、夕方にお知らせします（はい／いいえ）']
-    ]);
-    st.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#e8eef7');
-    st.setColumnWidth(1, 160); st.setColumnWidth(2, 360); st.setColumnWidth(3, 520);
-    st.getRange(4, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['はい', 'いいえ'], true).build());
-  }
+  // Settings sheet: missing rows are added, existing values (staff edits) are never changed.
+  ensureSettings_(ss);
+
+  // Product master (optional: leave empty to skip matching)
+  ensureProductSheet_(ss);
 
   // Status sheet (written by the tool)
   var status = ss.getSheetByName(CONFIG.SHEET_STATUS) || ss.insertSheet(CONFIG.SHEET_STATUS);
@@ -57,6 +49,64 @@ function setup() {
 
   setStatus_(ss, { '自動実行': '有効', 'セットアップ': now_() });
   Logger.log('Setup done. Spreadsheet: ' + ss.getUrl());
+}
+
+var SETTING_ROWS = [
+  ['検索条件', CONFIG.SEARCH_QUERY, '注文メールを探すGmailの検索条件（例：from:@example.co.jp subject:注文）'],
+  ['通知先メール', CONFIG.NOTIFY_EMAIL, '要確認・エラーのお知らせの送り先。空欄の場合はこのツールの所有者'],
+  ['注文0件の日に通知', CONFIG.NO_ORDER_ALERT ? 'はい' : 'いいえ', '平日に注文メールが1件もない場合、夕方にお知らせします（はい／いいえ）'],
+  ['マスタにない商品は要確認', CONFIG.REVIEW_UNKNOWN_PRODUCTS ? 'はい' : 'いいえ', '「商品マスタ」タブに登録がある場合、該当しない商品を要確認にします（はい／いいえ）'],
+  ['AI読み取り', CONFIG.AI_ENABLED ? 'はい' : 'いいえ', '文章で書かれた注文など、ルールで読めないメールだけをAI（Gemini API）で読み取り、本文と照合します。メール本文がGoogleのAPIに送信されます（実データには課金を有効にしたAPIキーを使用）。APIキーの設定が必要です（はい／いいえ）'],
+  ['PDF注文書の読み取り', CONFIG.AI_PDF_ENABLED ? 'はい' : 'いいえ', '添付PDFの注文書をAIで読み取ります。読み取った行は必ず「要確認」になります（はい／いいえ）'],
+  ['AIモデル', CONFIG.AI_MODEL, '使用するGeminiのモデル名'],
+  ['AI上限（1日）', CONFIG.AI_DAILY_LIMIT, '1日にAIで読み取る最大件数（費用の上限管理）']
+];
+
+function ensureSettings_(ss) {
+  var st = ss.getSheetByName(CONFIG.SHEET_SETTINGS);
+  if (!st) {
+    st = ss.insertSheet(CONFIG.SHEET_SETTINGS);
+    st.getRange(1, 1, 1, 3).setValues([['項目', '値', '説明']]).setFontWeight('bold').setBackground('#e8eef7');
+    st.setColumnWidth(1, 180); st.setColumnWidth(2, 360); st.setColumnWidth(3, 620);
+  }
+  var last = st.getLastRow();
+  var keys = last > 1 ? st.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]).trim(); }) : [];
+  var yesNo = SpreadsheetApp.newDataValidation().requireValueInList(['はい', 'いいえ'], true).build();
+  SETTING_ROWS.forEach(function (row) {
+    var idx = keys.indexOf(row[0]);
+    var r;
+    if (idx === -1) {
+      r = st.getLastRow() + 1;
+      st.getRange(r, 1, 1, 3).setValues([row]);
+      keys.push(row[0]);
+    } else {
+      r = idx + 2;
+    }
+    if (row[1] === 'はい' || row[1] === 'いいえ') st.getRange(r, 2).setDataValidation(yesNo);
+  });
+  st.getRange(2, 3, Math.max(st.getLastRow() - 1, 1), 1).setWrap(true);
+}
+
+function ensureProductSheet_(ss) {
+  if (ss.getSheetByName(CONFIG.SHEET_PRODUCTS)) return;
+  var sh = ss.insertSheet(CONFIG.SHEET_PRODUCTS);
+  sh.getRange(1, 1, 1, PRODUCT_HEADERS.length).setValues([PRODUCT_HEADERS]).setFontWeight('bold').setBackground('#e8eef7');
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(1, 110); sh.setColumnWidth(2, 260); sh.setColumnWidth(3, 320); sh.setColumnWidth(4, 90); sh.setColumnWidth(5, 70);
+  sh.getRange('A:A').setNumberFormat('@');
+  sh.getRange('D:D').setNumberFormat('#,##0');
+  sh.getRange(1, 3).setNote('お客様の書き方の違いを登録します。例：ペーパータオル, ペーパータオル 業務用');
+}
+
+/** Demo only: fills the 商品マスタ tab with the fictional products used in the sample emails. */
+function loadSampleProducts() {
+  var ss = getSpreadsheet_();
+  ensureProductSheet_(ss);
+  var sh = ss.getSheetByName(CONFIG.SHEET_PRODUCTS);
+  if (sh.getLastRow() > 1) { Logger.log('商品マスタには既にデータがあります。変更しませんでした。'); return; }
+  var rows = SAMPLE_PRODUCTS;
+  sh.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+  Logger.log('サンプル商品を ' + rows.length + ' 件登録しました。');
 }
 
 /**

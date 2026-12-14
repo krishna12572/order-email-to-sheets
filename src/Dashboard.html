@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root {
+    --ink: #1d2433; --muted: #667085; --line: #e4e7ec; --bg: #f6f7f9; --card: #fff;
+    --accent: #0f766e; --accent-soft: #e6f4f2; --warn: #b54708; --warn-soft: #fff4e0; --ok: #067647; --ok-soft: #e7f6ec;
+    --ai: #5b3fd1; --ai-soft: #efebff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; background: var(--bg); color: var(--ink); font-size: 14px; }
+  header { background: var(--card); border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; letter-spacing: .02em; }
+  .health { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .dot.bad { background: #d92d20; }
+  header .spacer { flex: 1; }
+  a.btn, button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 7px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; font-size: 13px; }
+  a.btn:hover, button:hover { border-color: #c5cad3; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #0c5f59; }
+  button:disabled { opacity: .55; cursor: default; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 24px 48px; }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .stat .label { color: var(--muted); font-size: 12px; }
+  .stat .value { font-size: 26px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .stat .sub { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .stat.warn .value { color: var(--warn); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+  .tab { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 9px 14px; color: var(--muted); font-weight: 600; }
+  .tab.active { color: var(--ink); border-bottom-color: var(--accent); }
+  .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 11.5px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; }
+  .card .title { font-weight: 700; }
+  .card .meta { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .card ul { margin: 8px 0 0; padding-left: 18px; color: var(--warn); font-size: 13px; }
+  .card ul li.ref { color: var(--muted); }
+  .card .actions a.btn { text-align: center; }
+  .card .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; justify-content: flex-start; min-width: 140px; }
+  .line { margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; }
+  .line b { font-weight: 600; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; font-weight: 600; margin-left: 6px; vertical-align: 1px; }
+  .badge.rule { background: #eef2f6; color: #475467; }
+  .badge.ai { background: var(--ai-soft); color: var(--ai); }
+  .badge.OK { background: var(--ok-soft); color: var(--ok); }
+  .badge.要確認 { background: var(--warn-soft); color: var(--warn); }
+  .badge.確認済み { background: var(--accent-soft); color: var(--accent); }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 10px; }
+  .toolbar input { flex: 1; font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; }
+  th { background: #f9fafb; color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; background: var(--card); border: 1px dashed var(--line); border-radius: 12px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .loading { color: var(--muted); padding: 40px 0; text-align: center; }
+  @media (max-width: 760px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .card { grid-template-columns: 1fr; }
+    .hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>受注ダッシュボード</h1>
+  <div class="health"><span class="dot" id="dot"></span><span id="health">読み込み中…</span></div>
+  <div class="spacer"></div>
+  <a class="btn" id="sheetLink" target="_blank" rel="noopener">スプレッドシートを開く</a>
+  <button onclick="load()">更新</button>
+</header>
+<main>
+  <section class="stats">
+    <div class="stat"><div class="label">今日の注文（明細）</div><div class="value" id="sToday">–</div></div>
+    <div class="stat warn"><div class="label">要確認</div><div class="value" id="sReview">–</div><div class="sub">確認待ちの明細</div></div>
+    <div class="stat"><div class="label">自動処理率（30日）</div><div class="value" id="sAuto">–</div><div class="sub" id="sAutoSub"></div></div>
+    <div class="stat"><div class="label">今週の受注金額</div><div class="value" id="sAmount">–</div><div class="sub">商品マスタの単価で計算</div></div>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="review" onclick="showTab('review')">要確認<span class="count" id="tabCount">0</span></button>
+    <button class="tab" data-tab="recent" onclick="showTab('recent')">最近の注文</button>
+  </nav>
+
+  <section id="review"><div class="loading">読み込み中…</div></section>
+  <section id="recent" hidden>
+    <div class="toolbar"><input id="q" placeholder="会社名・商品名・注文番号で検索" oninput="renderRecent()"></div>
+    <div id="recentBody"></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+  var DATA = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function yen(n) { return '¥' + Math.round(n).toLocaleString('ja-JP'); }
+  function methodBadge(m) { return '<span class="badge ' + (/^AI/.test(m) ? 'ai' : 'rule') + '">' + esc(m) + '</span>'; }
+  function toast(msg) {
+    var t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
+    setTimeout(function () { t.classList.remove('show'); }, 2600);
+  }
+  function rowLink(r) { return DATA.sheetUrl + '#gid=' + DATA.sheetGid + '&range=A' + r.row; }
+
+  function load() {
+    google.script.run.withSuccessHandler(function (d) { DATA = d; render(); })
+      .withFailureHandler(function (e) {
+        document.getElementById('health').textContent = '読み込みに失敗しました：' + e.message;
+        document.getElementById('dot').classList.add('bad');
+      }).getDashboardData();
+  }
+
+  function render() {
+    var s = DATA.stats;
+    document.getElementById('sToday').textContent = s.today;
+    document.getElementById('sReview').textContent = s.review;
+    document.getElementById('sAuto').textContent = s.autoRate == null ? '–' : s.autoRate + '%';
+    document.getElementById('sAutoSub').textContent = s.monthRows + '明細中' + (s.aiRows ? '・うちAI読み取り ' + s.aiRows : '');
+    document.getElementById('sAmount').textContent = yen(s.weekAmount);
+    document.getElementById('tabCount').textContent = DATA.review.length;
+    document.getElementById('sheetLink').href = DATA.sheetUrl;
+    var ok = DATA.automation !== '停止中';
+    document.getElementById('dot').classList.toggle('bad', !ok);
+    document.getElementById('health').textContent =
+      (ok ? '自動処理：稼働中' : '自動処理：停止中') + (DATA.lastSuccess ? '（最終処理 ' + DATA.lastSuccess + '）' : '') + '・更新 ' + DATA.now;
+    renderReview();
+    renderRecent();
+  }
+
+  function renderReview() {
+    var el = document.getElementById('review');
+    if (!DATA.review.length) { el.innerHTML = '<div class="empty">確認待ちの注文はありません 🎉</div>'; return; }
+    el.innerHTML = DATA.review.map(function (r, i) {
+      var notes = String(r.notes || '').split(' / ').filter(Boolean).map(function (n) {
+        return /^（参考）/.test(n) ? '<li class="ref">' + esc(n) + '</li>' : '<li>' + esc(n) + '</li>';
+      }).join('');
+      return '<div class="card">' +
+        '<div><div class="title">' + esc(r.company || '（会社名なし）') + methodBadge(r.method) + '</div>' +
+        '<div class="meta">' + esc(r.receivedAt) + '・' + esc(r.orderNo || '注文番号なし') + (r.detail ? '・明細 ' + esc(r.detail) : '') + '・' + esc(r.subject) + '</div>' +
+        '<div class="line"><span>商品 <b>' + esc(r.product || '—') + '</b>' + (r.code ? '（' + esc(r.code) + '）' : '') + '</span>' +
+        '<span>数量 <b>' + esc(r.quantity || '—') + '</b></span><span>納期 <b>' + esc(r.delivery || '—') + '</b></span>' +
+        (r.amount ? '<span>金額 <b>¥' + esc(r.amount) + '</b></span>' : '') + '</div>' +
+        '<ul>' + notes + '</ul></div>' +
+        '<div class="actions"><button class="primary" onclick="confirmRow(' + i + ', this)">確認済みにする</button>' +
+        '<a class="btn" target="_blank" rel="noopener" href="' + esc(rowLink(r)) + '">シートで修正</a></div></div>';
+    }).join('');
+  }
+
+  function renderRecent() {
+    var el = document.getElementById('recentBody');
+    if (!DATA) return;
+    var q = document.getElementById('q').value.trim().toLowerCase();
+    var rows = DATA.recent.filter(function (r) {
+      return !q || [r.company, r.product, r.orderNo, r.code].join(' ').toLowerCase().indexOf(q) !== -1;
+    });
+    if (!rows.length) { el.innerHTML = '<div class="empty">該当する注文はありません</div>'; return; }
+    el.innerHTML = '<table><thead><tr><th>受信日時</th><th>会社名</th><th class="hide-sm">注文番号</th><th>商品名</th>' +
+      '<th class="num">数量</th><th class="num hide-sm">金額</th><th>納期</th><th>ステータス</th><th class="hide-sm">読取</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr><td>' + esc(r.receivedAt) + '</td><td>' + esc(r.company) + '</td><td class="hide-sm">' + esc(r.orderNo) + '</td>' +
+          '<td>' + esc(r.product) + (r.code ? '<div class="meta" style="color:var(--muted);font-size:11.5px">' + esc(r.code) + '</div>' : '') + '</td>' +
+          '<td class="num">' + esc(r.quantity) + '</td><td class="num hide-sm">' + (r.amount ? '¥' + esc(r.amount) : '') + '</td>' +
+          '<td>' + esc(r.delivery) + '</td><td><span class="badge ' + esc(r.status) + '" style="margin:0">' + esc(r.status) + '</span></td>' +
+          '<td class="hide-sm">' + methodBadge(r.method) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function confirmRow(i, btn) {
+    var r = DATA.review[i];
+    btn.disabled = true; btn.textContent = '更新中…';
+    google.script.run.withSuccessHandler(function () { toast('確認済みにしました'); load(); })
+      .withFailureHandler(function (e) { btn.disabled = false; btn.textContent = '確認済みにする'; toast(e.message); })
+      .confirmOrder(r.row, r.messageId, r.detail);
+  }
+
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.dataset.tab === name); });
+    document.getElementById('review').hidden = name !== 'review';
+    document.getElementById('recent').hidden = name !== 'recent';
+  }
+
+  load();
+  setInterval(load, 120000);
+</script>
+</body>
+</html>

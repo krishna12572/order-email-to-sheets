@@ -49,8 +49,32 @@ var SAMPLE_EMAILS = [
   {
     name: '11. 注文書PDF添付 → 要確認',
     body: 'お世話になっております。\n注文書を添付いたしますので、ご確認をお願いいたします。\n\n会社名：有限会社テスト物産',
-    attachment: '注文書_PO-1006.pdf'
+    attachment: '注文書_PO-1006.pdf',
+    pdf: {
+      company: '有限会社テスト物産', orderNo: 'PO-1006', date: '2027年2月15日',
+      items: [['紙コップ（205ml）', '1,000', '個'], ['ゴミ袋 70L', '20', '袋']]
+    }
+  },
+  {
+    name: '12. 文章で書かれた注文（AIモードで読み取り）',
+    body: 'お世話になっております。株式会社みらい商会の佐藤です。\nA4コピー用紙を30箱と、ハンドソープ 詰替用を24本お願いしたいです。\n納期は2027年2月10日までにお願いします。注文番号はPO-3001です。\n\nよろしくお願いいたします。'
+  },
+  {
+    name: '13. Order written as sentences (AI mode)',
+    body: 'Hi there,\n\nThis is Sam from Blue Harbor Foods. Could you send us 200 Stainless Bottle 500ml and 80 Glass Jar 1L? We need them by March 5, 2027. Our PO number is PO-4001.\n\nThanks,\nSam'
   }
+];
+
+// Fictional products for the 商品マスタ demo (run loadSampleProducts()).
+var SAMPLE_PRODUCTS = [
+  ['P-001', '業務用ペーパータオル', 'ペーパータオル, ペーパータオル 業務用', 1800, '箱'],
+  ['P-002', 'ゴミ袋 45L', 'ゴミ袋45リットル', 450, '袋'],
+  ['P-003', 'ゴミ袋 70L', 'ゴミ袋70リットル', 520, '袋'],
+  ['P-004', 'ハンドソープ 詰替用', 'ハンドソープ 詰め替え', 980, '本'],
+  ['P-005', '紙コップ（205ml）', '紙コップ 205ml', 12, '個'],
+  ['P-006', 'A4コピー用紙', 'コピー用紙 A4', 3200, '箱'],
+  ['E-101', 'Stainless Bottle 500ml', '', 1200, 'pcs'],
+  ['E-102', 'Glass Jar 1L', '', 650, 'pcs']
 ];
 
 function sendSampleEmails() {
@@ -58,11 +82,23 @@ function sendSampleEmails() {
   SAMPLE_EMAILS.forEach(function (s) {
     var subject = s.subject || ('[受注テスト] ' + s.name);
     var options = {};
-    if (s.attachment) {
-      options.attachments = [Utilities.newBlob('デモ用のダミーファイルです（実際の注文書ではありません）', 'application/pdf', s.attachment)];
-    }
+    if (s.attachment) options.attachments = [samplePdf_(s.pdf, s.attachment)];
     GmailApp.sendEmail(me, subject, s.body, options);
     Utilities.sleep(1500);
   });
   Logger.log('Sent ' + SAMPLE_EMAILS.length + ' sample emails to ' + me);
+}
+
+/** Builds a fictional order-form PDF (HTML -> PDF) so PDF reading can be demonstrated. */
+function samplePdf_(pdf, fileName) {
+  var rows = pdf.items.map(function (it, i) {
+    return '<tr><td>' + (i + 1) + '</td><td>' + it[0] + '</td><td style="text-align:right">' + it[1] + '</td><td>' + it[2] + '</td></tr>';
+  }).join('');
+  var html = '<html><body style="font-family:sans-serif;padding:24px">' +
+    '<h2 style="text-align:center;letter-spacing:8px">注 文 書</h2>' +
+    '<p>発注元：' + pdf.company + '<br>注文番号：' + pdf.orderNo + '<br>納期：' + pdf.date + '</p>' +
+    '<table border="1" cellpadding="6" style="border-collapse:collapse;width:100%">' +
+    '<tr style="background:#eee"><th>No</th><th>品名</th><th>数量</th><th>単位</th></tr>' + rows + '</table>' +
+    '<p style="color:#888;font-size:11px">※デモ用の架空の注文書です</p></body></html>';
+  return Utilities.newBlob(html, 'text/html', 'order.html').getAs('application/pdf').setName(fileName);
 }

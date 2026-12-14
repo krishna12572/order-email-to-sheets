@@ -10,6 +10,9 @@
  *  - Anything uncertain becomes "要確認", never guessed.
  *  - Columns are found by header name, so staff can reorder or add columns.
  *  - Last run / last success are shown in the 状態 tab; errors and silent stops are emailed.
+ *  - Optional AI mode (Ai.js): only emails the rules cannot read go to the AI, and every AI
+ *    answer is checked against the email by code. AI failures never stop the run.
+ *  - Optional product master (Products.js): code / unit price / amount, unknown products -> 要確認.
  */
 
 function processOrderEmails() {
@@ -22,7 +25,7 @@ function processOrderEmails() {
   var start = Date.now();
   var props = PropertiesService.getScriptProperties();
   var ss, settings;
-  var processed = 0, errors = 0;
+  var processed = 0, errors = 0, aiCalls = 0, aiAccepted = 0;
   var reviewItems = [];
 
   try {
@@ -36,6 +39,7 @@ function processOrderEmails() {
     var labelDone = getOrCreateLabel_(CONFIG.LABEL_DONE);
     var labelReview = getOrCreateLabel_(CONFIG.LABEL_REVIEW);
     var me = Session.getEffectiveUser().getEmail().toLowerCase();
+    var master = loadProductMaster_(ss);
     var newRows = [];
 
     try {
@@ -58,10 +62,40 @@ function processOrderEmails() {
           if (!shouldProcess_(msg, me)) continue;
 
           try {
-            var attachments = msg.getAttachments({ includeInlineImages: false }).map(function (a) { return a.getName(); });
+            var attachmentBlobs = msg.getAttachments({ includeInlineImages: false });
+            var attachments = attachmentBlobs.map(function (a) { return a.getName(); });
+            var hasPdf = attachmentBlobs.some(function (a) { return a.getContentType() === 'application/pdf' || /\.pdf$/i.test(a.getName()); });
             var result = parseOrderEmail(msg.getPlainBody(), {
               subject: msg.getSubject(), attachments: attachments, receivedAt: msg.getDate()
             });
+            result.method = 'ルール';
+
+            // AI mode: only for what the rules could not read (see Ai.js).
+            var route = aiRoute(result, { aiOn: settings.aiEnabled, pdfOn: settings.aiPdfEnabled, hasPdf: hasPdf });
+            if (route) {
+              if (aiCalls >= 8 || Date.now() - start > CONFIG.TIME_LIMIT_MS - 30000) {
+                // Leave the rest for the next run rather than risk the 6-minute limit.
+                break outer;
+              }
+              if (!aiTakeBudget_(settings)) {
+                result.issues.push('本日のAI読み取り上限（' + settings.aiDailyLimit + '件）に達したため、AIを使用していません');
+              } else {
+                aiCalls++;
+                try {
+                  var raw = aiExtract_(msg, route, settings);
+                  var ai = validateAiResult(raw, msg.getPlainBody(), { receivedAt: msg.getDate(), fromPdf: route === 'pdf' });
+                  ai.method = route === 'pdf' ? 'AI（PDF）' : (ai.needsReview ? 'AI（要確認）' : 'AI（照合済み）');
+                  if (!ai.needsReview) aiAccepted++;
+                  result = ai;
+                } catch (aiErr) {
+                  result.issues.push('AI読み取りに失敗しました（ルールの結果のまま）：' + String(aiErr && aiErr.message || aiErr).slice(0, 120));
+                  result.needsReview = true;
+                  logError_(ss, id + '（AI）', aiErr);
+                }
+              }
+            }
+
+            applyProductMaster(result, master, settings.reviewUnknownProducts);
 
             // Same company + order number seen before (in an earlier email or earlier in this run)?
             var key = orderKey_(result.fields.company, result.fields.orderNo);
@@ -106,6 +140,7 @@ function processOrderEmails() {
     var count = props.getProperty('COUNT_DATE') === today ? +props.getProperty('COUNT_TODAY') : 0;
     props.setProperties({ COUNT_DATE: today, COUNT_TODAY: String(count + processed), LAST_SUCCESS: String(Date.now()) });
 
+    if (aiCalls > 0) setStatus_(ss, { '前回のAI読み取り': aiCalls + '件（うち自動確定 ' + aiAccepted + '件）' });
     setStatus_(ss, {
       '最終成功': now_(),
       '前回の処理件数': processed,
@@ -152,10 +187,15 @@ function buildRows_(msg, result) {
       '注文番号': f.orderNo || '',
       '明細': total > 1 ? (idx + 1) + '/' + total : '',
       '商品名': item.product,
+      '商品コード': item.code || '',
       '数量': item.quantity === '' || item.quantity === undefined ? '' : item.quantity,
+      '単価': item.price === undefined ? '' : item.price,
+      '金額': item.amount === undefined ? '' : item.amount,
       '納期': f.deliveryDate || '',
       'ステータス': issues.length > 0 ? '要確認' : 'OK',
-      '確認事項': issues.concat(result.notes.map(function (n) { return '（参考）' + n; })).join(' / '),
+      '確認事項': issues.concat(result.notes.concat(item.matchNote ? [item.matchNote] : [])
+        .map(function (n) { return '（参考）' + n; })).join(' / '),
+      '読取方法': result.method || 'ルール',
       '処理日時': Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm')
     };
   });
@@ -173,8 +213,11 @@ function writeRows_(sheet, map, rowObjects) {
   var startRow = sheet.getLastRow() + 1;
   // Plain-text format for the ID / order no. columns, so Sheets never turns an ID like "190e12..."
   // into a number (which would break duplicate detection).
-  ['メールID', '注文番号'].forEach(function (h) {
+  ['メールID', '注文番号', '商品コード'].forEach(function (h) {
     if (map[h]) sheet.getRange(startRow, map[h], values.length, 1).setNumberFormat('@');
+  });
+  ['単価', '金額'].forEach(function (h) {
+    if (map[h]) sheet.getRange(startRow, map[h], values.length, 1).setNumberFormat('#,##0');
   });
   sheet.getRange(startRow, 1, values.length, width).setValues(values);
 }
@@ -302,7 +345,12 @@ function dailyCheck() {
 
 /** Reads the 設定 tab; falls back to CONFIG defaults for empty cells. */
 function getSettings_(ss) {
-  var s = { searchQuery: CONFIG.SEARCH_QUERY, notifyEmail: CONFIG.NOTIFY_EMAIL, noOrderAlert: CONFIG.NO_ORDER_ALERT };
+  var s = {
+    searchQuery: CONFIG.SEARCH_QUERY, notifyEmail: CONFIG.NOTIFY_EMAIL, noOrderAlert: CONFIG.NO_ORDER_ALERT,
+    aiEnabled: CONFIG.AI_ENABLED, aiPdfEnabled: CONFIG.AI_PDF_ENABLED, aiModel: CONFIG.AI_MODEL,
+    aiDailyLimit: CONFIG.AI_DAILY_LIMIT, reviewUnknownProducts: CONFIG.REVIEW_UNKNOWN_PRODUCTS
+  };
+  var yes = function (v) { return /^(はい|yes|on|true|1)$/i.test(v); };
   var sheet = ss.getSheetByName(CONFIG.SHEET_SETTINGS);
   if (!sheet || sheet.getLastRow() < 2) return s;
   sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues().forEach(function (r) {
@@ -310,7 +358,12 @@ function getSettings_(ss) {
     if (v === '') return;
     if (k === '検索条件') s.searchQuery = v;
     else if (k === '通知先メール') s.notifyEmail = v;
-    else if (k === '注文0件の日に通知') s.noOrderAlert = /^(はい|yes|on|true|1)$/i.test(v);
+    else if (k === '注文0件の日に通知') s.noOrderAlert = yes(v);
+    else if (k === 'AI読み取り') s.aiEnabled = yes(v);
+    else if (k === 'PDF注文書の読み取り') s.aiPdfEnabled = yes(v);
+    else if (k === 'AIモデル') s.aiModel = v;
+    else if (k === 'AI上限（1日）' && +v >= 0) s.aiDailyLimit = +v;
+    else if (k === 'マスタにない商品は要確認') s.reviewUnknownProducts = yes(v);
   });
   return s;
 }
