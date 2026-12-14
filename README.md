@@ -7,6 +7,16 @@ Built with Google Apps Script. Runs inside your own Google account: no external 
 
 > Demo video: _(add link)_ · All data in this repo is fictional.
 
+### スクリーンショット / Screenshots (demo run, fictional data)
+
+**受注一覧:** one row per item, with product code, unit price and amount from the product master. Sentence-style orders (PO-3001, PO-4001) were read by AI and verified automatically. The PDF order form (PO-1006) was pre-filled by AI and flagged for comparison. Uncertain orders are yellow (要確認) with the reason.
+
+![Order sheet](docs/sheet.png)
+
+**ダッシュボード:** today's orders, the review list with reasons, automation rate, this week's order value, one-click 確認済み.
+
+![Dashboard](docs/dashboard.png)
+
 ## 🆕 LLM対応（ベンチマーク）/ Adding a Japanese LLM, measured
 
 Rules can't read orders written as normal sentences (「紙コップを500個、3月1日までにお願いします」).
