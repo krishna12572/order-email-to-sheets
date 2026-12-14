@@ -143,7 +143,8 @@ def run_llm(emails, model, host, backend):
         total += r["seconds"]
         r["id"] = e["id"]
         out[e["id"]] = r
-        print(f"\r  llm {n}/{len(emails)}  avg {total / n:.1f}s/email", end="", file=sys.stderr)
+        left = (len(emails) - n) * total / n / 60
+        print(f"\r  llm {n}/{len(emails)}  avg {total / n:.1f}s/email  ~{left:.0f} min left   ", end="", file=sys.stderr)
     print(file=sys.stderr)
     return out
 
@@ -215,11 +216,11 @@ def score(emails, preds):
     secs = [p.get("seconds") for p in preds.values() if p.get("seconds") is not None]
     return {
         "clean_emails": len(clean), "must_review_emails": len(must),
-        "automation_rate": auto_ok / len(clean),
+        "automation_rate": auto_ok / len(clean) if clean else None,
         "auto_correct": auto_ok, "flagged_clean": flagged_clean,
         "silent_errors": auto_wrong + (len(must) - caught),
-        "catch_rate": caught / len(must),
-        "field_accuracy": {k: v / len(clean) for k, v in fields.items()},
+        "catch_rate": caught / len(must) if must else None,
+        "field_accuracy": {k: (v / len(clean) if clean else None) for k, v in fields.items()},
         "auto_by_style": {k: f"{a}/{n}" for k, (a, n) in sorted(by_style.items())},
         "avg_seconds_per_llm_call": round(sum(secs) / len(secs), 2) if secs else None,
         "llm_calls": len(secs),
@@ -228,6 +229,10 @@ def score(emails, preds):
 
 
 # ------------------------------------------------------------------ report
+def pct(x):
+    return "-" if x is None else f"{x:.0%}"
+
+
 def write_report(results, model, backend):
     OUT.mkdir(exist_ok=True)
     (OUT / "scores.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -240,7 +245,7 @@ def write_report(results, model, backend):
              "| --- | --- | --- | --- | --- | --- |"]
     for s in systems:
         r = results[s]
-        lines.append(f"| {s} | {r['automation_rate']:.0%} | {r['silent_errors']} | {r['catch_rate']:.0%} | "
+        lines.append(f"| {s} | {pct(r['automation_rate'])} | {r['silent_errors']} | {pct(r['catch_rate'])} | "
                      f"{r['llm_calls']} | {r['avg_seconds_per_llm_call'] or '-'} |")
     lines += ["", "## Automated correctly, by email style", "",
               "| Style | " + " | ".join(systems) + " |", "| --- |" + " --- |" * len(systems)]
@@ -249,7 +254,7 @@ def write_report(results, model, backend):
     lines += ["", "## Field accuracy on clean emails (flagged or not)", "",
               "| Field | " + " | ".join(systems) + " |", "| --- |" + " --- |" * len(systems)]
     for f in ("company", "order_no", "delivery_date", "items"):
-        lines.append(f"| {f} | " + " | ".join(f"{results[s]['field_accuracy'][f]:.0%}" for s in systems) + " |")
+        lines.append(f"| {f} | " + " | ".join(pct(results[s]['field_accuracy'][f]) for s in systems) + " |")
     (OUT / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     try:
@@ -257,7 +262,7 @@ def write_report(results, model, backend):
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         fig, (a1, a2) = plt.subplots(1, 2, figsize=(9, 3.6))
-        a1.bar(systems, [results[s]["automation_rate"] * 100 for s in systems], color="#3b6ea8")
+        a1.bar(systems, [(results[s]["automation_rate"] or 0) * 100 for s in systems], color="#3b6ea8")
         a1.set_title("Clean emails automated correctly (%)")
         a1.set_ylim(0, 100)
         a2.bar(systems, [results[s]["silent_errors"] for s in systems], color="#c0504d")
@@ -282,7 +287,9 @@ def main():
 
     emails = load_emails()
     if args.limit:
-        emails = emails[:args.limit]
+        # Spread the sample across the whole file so every email style (and some must-review emails) is included.
+        step = max(1, len(emails) // args.limit)
+        emails = emails[::step][:args.limit]
     systems = [s.strip() for s in args.systems.split(",")]
     llm_fn = lambda es: run_llm(es, args.model, args.host, args.backend)
 
@@ -293,7 +300,9 @@ def main():
     if "llm" in systems:
         preds["llm"] = llm_fn(emails)
     if "hybrid" in systems:
-        preds["hybrid"] = run_hybrid(emails, rule_out, llm_fn)
+        # If the LLM already read every email, reuse its answers instead of asking it twice.
+        hybrid_llm = (lambda es: {e["id"]: preds["llm"][e["id"]] for e in es}) if "llm" in preds else llm_fn
+        preds["hybrid"] = run_hybrid(emails, rule_out, hybrid_llm)
 
     OUT.mkdir(exist_ok=True)
     for s, p in preds.items():
