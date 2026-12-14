@@ -1,0 +1,28 @@
+{
+  "rule": {
+    "clean_emails": 76,
+    "must_review_emails": 28,
+    "automation_rate": 0.7368421052631579,
+    "auto_correct": 56,
+    "flagged_clean": 20,
+    "silent_errors": 0,
+    "catch_rate": 1.0,
+    "field_accuracy": {
+      "company": 0.7368421052631579,
+      "order_no": 0.7368421052631579,
+      "delivery_date": 0.7368421052631579,
+      "items": 0.7368421052631579
+    },
+    "auto_by_style": {
+      "english": "12/12",
+      "fullwidth": "8/8",
+      "labeled": "14/14",
+      "list": "14/14",
+      "prose": "0/20",
+      "reiwa": "8/8"
+    },
+    "avg_seconds_per_llm_call": null,
+    "llm_calls": 0,
+    "silent_error_cases": []
+  }
+}

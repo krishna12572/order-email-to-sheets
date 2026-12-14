@@ -60,7 +60,7 @@ To stop automatic processing, run `stopAutomation()`. Run `setup()` again to res
 ## テスト / Tests
 
 ```bash
-npm test   # 39 parser tests
+npm test   # 41 parser tests
 ```
 
 ## 構成 / Structure

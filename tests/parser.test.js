@@ -266,3 +266,16 @@ test('empty email: every field flagged', () => {
   assert.strictEqual(r.needsReview, true);
   assert.strictEqual(allIssues(r).length, 5);
 });
+
+// Found by the benchmark (bench/): an unknown unit silently dropped an item.
+test('unknown units after × are read (巻, ロール), never dropped', () => {
+  const r = parseOrderEmail(head + '・養生テープ × 50巻\n・キッチンペーパー × 6ロール\n・ゴミ袋 45L × 5袋');
+  assert.deepStrictEqual(r.items.map((i) => [i.product, i.quantity]), [['養生テープ', 50], ['キッチンペーパー', 6], ['ゴミ袋 45L', 5]]);
+  assert.strictEqual(r.needsReview, false, allIssues(r).join());
+});
+
+test('an item line that cannot be read flags the email', () => {
+  const r = parseOrderEmail(head + '・A品 × 2\n・B品 × 3 (うち1つは予備)');
+  assert.strictEqual(r.needsReview, true);
+  assert.ok(r.issues.some((i) => i.includes('読み取れない明細行')));
+});

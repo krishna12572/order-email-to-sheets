@@ -21,7 +21,7 @@ var QUANTITY_LABELS = ['数量', '個数', '注文数', 'Quantity', 'Qty'];
 
 var FIELD_NAMES_JA = { company: '会社名', orderNo: '注文番号', deliveryDate: '納期', product: '商品名', quantity: '数量' };
 
-var UNIT_PATTERN = '(?:個|点|箱|ケース|本|枚|袋|セット|台|冊|缶|パック|組|足|kg|pcs?|units?|boxes?|cases?|sets?|packs?|bottles?)';
+var UNIT_PATTERN = '(?:個|点|箱|ケース|本|枚|袋|セット|台|冊|缶|パック|組|足|巻|ロール|束|kg|pcs?|units?|boxes?|cases?|sets?|packs?|bottles?|rolls?)';
 
 /** Convert full-width digits/letters/symbols to half-width and normalize spaces/newlines. */
 function normalizeText(text) {
@@ -170,18 +170,24 @@ var NOT_ITEM_NAME = /(\bTEL\b|電話|\bFAX\b|ファックス|〒|郵便|携帯|\
  */
 function extractListItems_(body) {
   var items = [];
+  items.unreadLines = 0;
   var bullet = '(?:[・\\-*•●■◆▪]|\\(?\\d{1,2}[.)．、）])';
-  var times = new RegExp('^\\s*' + bullet + '?\\s*(.+?)\\s*[×xX✕*]\\s*(\\d[\\d,]*)\\s*(' + UNIT_PATTERN + ')?\\s*$', 'i');
+  // After "×" any short unit is accepted (巻, ロール, ...): an unknown unit must never drop an item.
+  var times = new RegExp('^\\s*' + bullet + '?\\s*(.+?)\\s*[×xX✕*]\\s*(\\d[\\d,]*)\\s*([^\\d\\s,、。]{0,10})\\s*$', 'i');
   var colon = new RegExp('^\\s*' + bullet + '\\s*(.+?)\\s*[:：]\\s*(\\d[\\d,]*)\\s*(' + UNIT_PATTERN + ')?\\s*$', 'i');
   var space = new RegExp('^\\s*' + bullet + '\\s*(.+?)\\s+(\\d[\\d,]*)\\s*(' + UNIT_PATTERN + ')\\s*$', 'i');
 
   body.split('\n').forEach(function (line) {
     var m = line.match(times) || line.match(colon) || line.match(space);
-    if (!m) return;
+    if (!m) {
+      // A bullet line with "× number" that we could not read: count it so the email gets flagged.
+      if (/^\s*(?:[・\-*•●■◆▪]|\(?\d{1,2}[.)．、）])\s*\S.*[×xX✕*]\s*\d/.test(line)) items.unreadLines++;
+      return;
+    }
     var name = m[1].replace(/^[\s・\-*•●■◆▪]+/, '').trim();
     if (!name || name.length > 60 || /^\d+$/.test(name) || NOT_ITEM_NAME.test(name)) return;
     if (PRODUCT_LABELS.concat(QUANTITY_LABELS).some(function (l) { return l.toLowerCase() === name.toLowerCase(); })) return;
-    items.push({ product: name, quantityRaw: m[2] + (m[3] || '') });
+    items.push({ product: name, quantityRaw: m[2] });
   });
   return items;
 }
@@ -237,6 +243,9 @@ function parseOrderEmail(body, opts) {
   var products = extractAll_(text, PRODUCT_LABELS).filter(function (p) { return !REFERENCE_WORDS.test(p.value); });
   var quantities = extractAll_(text, QUANTITY_LABELS);
   var listItems = extractListItems_(text);
+  if (listItems.unreadLines > 0) {
+    issues.push('読み取れない明細行が' + listItems.unreadLines + '行あります：本文を確認してください');
+  }
   var raw = [];
 
   if (products.length >= 2 || quantities.length >= 2) {
