@@ -30,18 +30,38 @@ approach automates and how many silent errors it makes.
 | prose | 20 | 「紙コップ 205mlを500個、2027年3月1日までに…」 (no labels) |
 | must review | 28 | missing quantity, 07/03/2027, 来週の金曜日, change request in a reply, cancel |
 
-## Results so far (rules only)
+## Results
 
-| System | Automation rate | Silent errors | Catch rate |
-| --- | --- | --- | --- |
-| rule (before fix) | 58% | 8 | 100% |
-| rule (after fix) | 74% | 0 | 100% |
+All 104 emails. LLM: ELYZA's Llama-3-ELYZA-JP-8B (GGUF, Q4_K_M) through Ollama, run on a laptop CPU
+(Intel Core i5-8350U, 16 GB RAM, no GPU), about 35 seconds per email.
 
-The first run found a real bug: an item with a unit the parser did not know (「養生テープ × 50巻」) was
-**dropped without a warning**, so 8 multi-item orders would have been entered with a product missing.
-The fix accepts any unit after 「×」 and flags any bullet line it cannot read; two regression tests were added.
+| System | Clean emails automated correctly | Silent errors | Must-review emails caught | LLM calls |
+| --- | --- | --- | --- | --- |
+| rule | 74% | 0 | 100% | 0 |
+| llm | 89% | 0 | 100% | 104 |
+| **hybrid** | **93%** | **0** | **100%** | **38** |
 
-The rules still automate 0 of 20 free-form (prose) emails. That is the gap the LLM is meant to close.
+The hybrid automates the most while calling the LLM on only 38 of 104 emails: the rules read the structured
+emails instantly, and the LLM reads the free-form ones (15 of 20 prose emails, which the rules cannot read at all).
+
+## How the result was reached
+
+Each step was driven by a failure the benchmark exposed, not by guessing.
+
+| Step | Change | Result |
+| --- | --- | --- |
+| 1 | Rules only, first run | 58% automated, **8 silent errors**: items with an unknown unit (「養生テープ × 50巻」) were dropped |
+| 2 | Accept any unit after 「×」, flag unreadable item lines | 74% automated, 0 silent errors |
+| 3 | LLM asked to extract **and** convert dates to YYYY-MM-DD (10-email sample) | 38% automated: it returned null for 令和 and English dates and flagged simple emails |
+| 4 | **LLM extracts, code validates**: the LLM copies the date as written, the tested rule parser converts it; review reason from a fixed list; one worked example in the prompt | 89% (LLM) / 93% (hybrid), but **1 silent error** |
+| 5 | **Grounding check**: every product and quantity the LLM returns must be written in the email (a quantity next to its product, not a number from a name such as 「100サイズ」; no name cut off before a size; no more quantities in the email than items read) | 93% automated, **0 silent errors**, no correct answer flagged |
+
+The remaining silent error in step 4 was e059: the LLM shortened 「段ボール 100サイズ」 to 「段ボール」, which would
+have entered the wrong product. The grounding check flags it as a cut-off name. `--from-saved` re-scores the saved
+LLM answers, so step 5 was evaluated without re-running the model.
+
+Limits: the emails are synthetic (written from templates), 104 is a small set, and every number here comes from this set
+only. Real client emails will be messier; the point of the benchmark is that each new failure can be measured the same way.
 
 ## Run the LLM on your own computer
 
@@ -50,6 +70,7 @@ The rules still automate 0 of 20 free-form (prose) emails. That is the gap the L
    `ollama pull hf.co/elyza/Llama-3-ELYZA-JP-8B-GGUF`
 3. Quick check on 10 emails: `python bench/run_bench.py --systems rule,llm,hybrid --limit 10`
 4. Full run: `python bench/run_bench.py --systems rule,llm,hybrid`
+5. Re-score the saved answers after changing validation (no model calls): `python bench/run_bench.py --systems rule,llm,hybrid --from-saved`
 
 Results go to `bench/results/` (`results.md`, `scores.json`, `chart.png`, and one predictions file per system,
 so every error can be inspected). If the 8B model is too slow on your machine, try a smaller one, for example
