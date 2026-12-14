@@ -3,7 +3,7 @@
 **受注メール（日本語・英語）をGoogleスプレッドシートへ自動転記するツール**
 Turns Japanese/English order emails into rows in a Google Sheet, and flags anything uncertain for a human to check.
 
-Built with Google Apps Script. Runs inside your own Google account: no external server. The standard version is rule-based and sends no email content to any AI service. **Optional AI mode** (Gemini API) reads only the emails the rules can't, and every AI answer is checked against the email by code.
+Built with Google Apps Script. Runs inside your own Google account: no external server. The standard version is rule-based and sends no email content to any AI service. **Optional AI mode** (Gemini or Claude API) reads only the emails the rules can't, and every AI answer is checked against the email by code.
 
 > Demo video: _(add link)_ · All data in this repo is fictional.
 
@@ -39,7 +39,7 @@ The same design now runs inside the tool as **AI mode** (see below), using the G
 | 言語・表記 / Formats | 日本語・英語、全角数字、【】ラベル、和暦（令和9年・R9.1.20）、年なし日付（1/20 → 受信日から年を推定）、曜日・「必着」付き |
 | 重複防止 / Duplicates | 処理済みメールIDを記録し二重登録しない。同じ会社＋同じ注文番号は「要確認」 |
 | 要確認 / Needs review | 項目不足・読めない数量・曖昧な日付・「最短」等の納期・返信／変更／キャンセル・添付ファイルは推測せず「要確認」（黄色）＋メール通知 |
-| 🆕 AI読み取り / AI mode | 文章で書かれた注文など、ルールで読めないメールだけをGemini APIで読み取り。AIは原文どおり書き出すだけで、日付変換・数量チェック・「本文に本当に書いてあるか」の照合はコードが実施。照合できたものだけ自動確定、それ以外は要確認＋理由。返信・変更・重複はAIに回さず必ず人が確認。1日の上限件数で費用を管理 |
+| 🆕 AI読み取り / AI mode | 文章で書かれた注文など、ルールで読めないメールだけをAI（Gemini または Claude）で読み取り。AIは原文どおり書き出すだけで、日付変換・数量チェック・「本文に本当に書いてあるか」の照合はコードが実施。照合できたものだけ自動確定、それ以外は要確認＋理由。返信・変更・重複はAIに回さず必ず人が確認。1日の上限件数で費用を管理 |
 | 🆕 PDF注文書 / PDF order forms | 添付PDFの注文書をAIで読み取り、明細ごとに行を作成。コードでは照合できないため必ず「要確認」（入力作業が「見比べるだけ」になる） |
 | 🆕 商品マスタ / Product master | 「商品マスタ」タブに登録した商品と照合し、商品コード・単価・金額を自動入力。表記ゆれ（全角半角・空白・別名）に対応。あいまいな場合（「ゴミ袋」だけで45Lか70Lか不明など）は候補を表示して要確認 |
 | 🆕 ダッシュボード / Dashboard | ブラウザで見る受注画面：今日の件数・要確認・自動処理率・今週の受注金額。要確認の理由を一覧表示し、ワンクリックで「確認済み」 |
@@ -86,10 +86,14 @@ Expected result (rules only): 16 rows, 7 emails `要確認` (missing quantity, d
 
 ### AI mode (optional)
 
-1. Get a Gemini API key at [Google AI Studio](https://aistudio.google.com/). **For real client emails, use a key from a project with Cloud Billing enabled.** On the unpaid tier, Google uses submitted content to improve its products and human reviewers may read it, so use the free tier only for the fictional demo emails.
-2. Apps Script editor → ⚙️ プロジェクトの設定 → スクリプト プロパティ → add `GEMINI_API_KEY` = your key.
-3. Run `testAi()` and check the log (it reads one sample sentence-style order).
-4. In the 設定 tab set `AI読み取り` = はい (and `PDF注文書の読み取り` = はい to read PDFs). `AIモデル` and `AI上限（1日）` can be changed there too.
+Works with **Gemini** (Google) or **Claude** (Anthropic); choose in the 設定 tab (`AIサービス`).
+
+1. Get an API key:
+   - Gemini: [Google AI Studio](https://aistudio.google.com/). **For real client emails, use a key from a project with Cloud Billing enabled.** On the unpaid tier, Google uses submitted content to improve its products and human reviewers may read it, so use the free tier only for the fictional demo emails.
+   - Claude: [Anthropic Console](https://console.anthropic.com/) (prepaid credits).
+2. Apps Script editor → ⚙️ プロジェクトの設定 → スクリプト プロパティ → add `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`.
+3. In the 設定 tab set `AIサービス` (Gemini / Claude), then run `testAi()` and check the log.
+4. Set `AI読み取り` = はい (and `PDF注文書の読み取り` = はい to read PDFs). `AIモデル` (blank = default) and `AI上限（1日）` can be changed there too.
 
 With AI and PDF on, the demo gives 19 rows: the two sentence-style orders are read and verified automatically (`AI（照合済み）`), and the PDF order form becomes two pre-filled rows marked `要確認` for comparison with the PDF.
 
@@ -102,7 +106,7 @@ To stop automatic processing, run `stopAutomation()`. Run `setup()` again to res
 ## テスト / Tests
 
 ```bash
-npm test   # 62 tests: parser, AI answer validation/grounding, product master
+npm test   # 64 tests: parser, AI answer validation/grounding, product master
 ```
 
 ## 構成 / Structure
@@ -113,9 +117,9 @@ src/
   Parser.js     rule-based extraction (pure functions, tested in Node)
   Main.js       Gmail → Sheets job, status, alerts, daily check
   Setup.js      setup, settings, product master tab, formatting and triggers
-  Ai.js         AI mode: routing, Gemini call, validation and grounding of every AI answer
+  Ai.js         AI mode: routing, Gemini / Claude calls, validation and grounding of every AI answer
   Products.js   product master matching (code, unit price, amount)
-  Dashboard.js / Dashboard.html   web dashboard (Apps Script web app)
+  WebApp.js / Dashboard.html   web dashboard (Apps Script web app)
   TestData.js   fictional sample emails, sample PDF and sample products for the demo
 tests/
   parser.test.js
@@ -126,7 +130,7 @@ bench/          rules vs. LLM vs. hybrid benchmark (local ELYZA LLM)
 ## 制限事項 / Limitations
 
 - Each installation is tuned to the client's actual email formats. Without AI mode, very free-form emails are flagged 要確認 rather than read.
-- AI mode sends the emails the rules could not read (and PDFs, if enabled) to Google's Gemini API. It is off by default and needs the client's agreement.
+- AI mode sends the emails the rules could not read (and PDFs, if enabled) to the chosen AI API (Google Gemini or Anthropic Claude). It is off by default and needs the client's agreement.
 - PDF results are always 要確認; Excel attachments are flagged but not read.
 - Revised or cancelled orders are flagged for a human to update. The tool never edits or deletes existing rows.
 - Google Apps Script quotas apply (6 minutes per run; daily limits differ between free Gmail and Google Workspace).

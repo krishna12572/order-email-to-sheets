@@ -347,7 +347,7 @@ function dailyCheck() {
 function getSettings_(ss) {
   var s = {
     searchQuery: CONFIG.SEARCH_QUERY, notifyEmail: CONFIG.NOTIFY_EMAIL, noOrderAlert: CONFIG.NO_ORDER_ALERT,
-    aiEnabled: CONFIG.AI_ENABLED, aiPdfEnabled: CONFIG.AI_PDF_ENABLED, aiModel: CONFIG.AI_MODEL,
+    aiEnabled: CONFIG.AI_ENABLED, aiPdfEnabled: CONFIG.AI_PDF_ENABLED, aiProvider: CONFIG.AI_PROVIDER, aiModel: '',
     aiDailyLimit: CONFIG.AI_DAILY_LIMIT, reviewUnknownProducts: CONFIG.REVIEW_UNKNOWN_PRODUCTS
   };
   var yes = function (v) { return /^(はい|yes|on|true|1)$/i.test(v); };
@@ -361,6 +361,7 @@ function getSettings_(ss) {
     else if (k === '注文0件の日に通知') s.noOrderAlert = yes(v);
     else if (k === 'AI読み取り') s.aiEnabled = yes(v);
     else if (k === 'PDF注文書の読み取り') s.aiPdfEnabled = yes(v);
+    else if (k === 'AIサービス') s.aiProvider = v;
     else if (k === 'AIモデル') s.aiModel = v;
     else if (k === 'AI上限（1日）' && +v >= 0) s.aiDailyLimit = +v;
     else if (k === 'マスタにない商品は要確認') s.reviewUnknownProducts = yes(v);

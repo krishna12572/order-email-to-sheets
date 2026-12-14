@@ -1,5 +1,5 @@
 /**
- * Dashboard.js — a small web page for staff (Apps Script web app).
+ * WebApp.js — a small web page for staff (Apps Script web app).
  * Shows today's orders, the 要確認 list with the reasons, and lets staff mark a row
  * 確認済み with one click. Deploy: Apps Script editor → デプロイ → 新しいデプロイ → ウェブアプリ.
  * The page reads and writes the same spreadsheet; the sheet stays the source of truth.

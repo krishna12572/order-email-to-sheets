@@ -232,24 +232,40 @@ function aiParseResponse(resp) {
 
 // ---------------------------------------------------------------- Apps Script only
 
-/** Calls Gemini for one email. mode: 'text' or 'pdf'. Returns the raw JSON object. */
+/** Which AI service and model to use, from the 設定 tab. */
+function aiProvider_(settings) {
+  var claude = /^claude$/i.test(String(settings.aiProvider || '').trim());
+  var model = String(settings.aiModel || '').trim();
+  if (claude) return { name: 'claude', key: 'ANTHROPIC_API_KEY', model: /^claude/i.test(model) ? model : CONFIG.AI_MODEL_CLAUDE };
+  return { name: 'gemini', key: 'GEMINI_API_KEY', model: /^gemini/i.test(model) ? model : CONFIG.AI_MODEL };
+}
+
+function aiApiKey_(provider) {
+  var key = PropertiesService.getScriptProperties().getProperty(provider.key);
+  if (!key) throw new Error(provider.key + ' が未設定です（プロジェクトの設定 → スクリプト プロパティ）');
+  return key;
+}
+
+/** Calls the AI for one email. mode: 'text' or 'pdf'. Returns the raw JSON object. */
 function aiExtract_(msg, mode, settings) {
-  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
-  if (!apiKey) throw new Error('GEMINI_API_KEY が未設定です（プロジェクトの設定 → スクリプト プロパティ）');
+  var provider = aiProvider_(settings);
+  var apiKey = aiApiKey_(provider);
   var tz = Session.getScriptTimeZone();
-  var parts = [{ text: aiUserText(msg.getSubject(), Utilities.formatDate(msg.getDate(), tz, 'yyyy-MM-dd'), msg.getPlainBody(), mode === 'pdf') }];
+  var userText = aiUserText(msg.getSubject(), Utilities.formatDate(msg.getDate(), tz, 'yyyy-MM-dd'), msg.getPlainBody(), mode === 'pdf');
+  var pdfs = [];
   if (mode === 'pdf') {
-    var added = 0;
     msg.getAttachments({ includeInlineImages: false }).forEach(function (a) {
-      if (added >= 2) return;
+      if (pdfs.length >= 2) return;
       var isPdf = a.getContentType() === 'application/pdf' || /\.pdf$/i.test(a.getName());
-      if (!isPdf || a.getSize() > CONFIG.AI_MAX_PDF_BYTES) return;
-      parts.push({ inlineData: { mimeType: 'application/pdf', data: Utilities.base64Encode(a.getBytes()) } });
-      added++;
+      if (isPdf && a.getSize() <= CONFIG.AI_MAX_PDF_BYTES) pdfs.push(Utilities.base64Encode(a.getBytes()));
     });
-    if (added === 0) throw new Error('読み取れるPDFがありません（サイズ上限 ' + Math.round(CONFIG.AI_MAX_PDF_BYTES / 1048576) + 'MB）');
+    if (pdfs.length === 0) throw new Error('読み取れるPDFがありません（サイズ上限 ' + Math.round(CONFIG.AI_MAX_PDF_BYTES / 1048576) + 'MB）');
   }
-  return callGemini_(parts, apiKey, settings.aiModel || CONFIG.AI_MODEL);
+  return provider.name === 'claude'
+    ? callClaude_(userText, pdfs, apiKey, provider.model)
+    : callGemini_([{ text: userText }].concat(pdfs.map(function (d) {
+        return { inlineData: { mimeType: 'application/pdf', data: d } };
+      })), apiKey, provider.model);
 }
 
 function callGemini_(parts, apiKey, model) {
@@ -286,6 +302,68 @@ function geminiFetch_(url, apiKey, payload) {
   return { code: code, text: r.getContentText() };
 }
 
+// ---- Claude (Anthropic API). Structured output via a forced tool call. ----
+
+// Same fields as AI_SCHEMA, in standard JSON Schema.
+var AI_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    company: { type: ['string', 'null'] },
+    order_no: { type: ['string', 'null'] },
+    delivery_date_text: { type: ['string', 'null'] },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { product: { type: 'string' }, quantity: { type: ['integer', 'null'] } },
+        required: ['product', 'quantity']
+      }
+    },
+    review_reason: { type: 'string', enum: AI_REVIEW_REASONS }
+  },
+  required: ['company', 'order_no', 'delivery_date_text', 'items', 'review_reason']
+};
+
+/** Request body for the Anthropic Messages API (pure, tested). */
+function aiClaudeRequest(userText, pdfs, model) {
+  var content = (pdfs || []).map(function (d) {
+    return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d } };
+  });
+  content.push({ type: 'text', text: userText });
+  return {
+    model: model,
+    max_tokens: 1024,
+    system: AI_SYSTEM_PROMPT + '\n\n例:\n' + AI_FEW_SHOT_USER + '\n→ ' + AI_FEW_SHOT_ANSWER,
+    tools: [{ name: 'record_order', description: '受注メールから読み取った注文情報を記録する', input_schema: AI_JSON_SCHEMA }],
+    tool_choice: { type: 'tool', name: 'record_order' },
+    messages: [{ role: 'user', content: content }]
+  };
+}
+
+/** Pulls the tool input out of an Anthropic response. */
+function aiParseClaudeResponse(resp) {
+  var blocks = (resp && resp.content) || [];
+  for (var i = 0; i < blocks.length; i++) {
+    if (blocks[i].type === 'tool_use' && blocks[i].input) return blocks[i].input;
+  }
+  throw new Error('AIの応答に注文データがありません' + (resp && resp.stop_reason ? '（' + resp.stop_reason + '）' : ''));
+}
+
+function callClaude_(userText, pdfs, apiKey, model) {
+  var payload = JSON.stringify(aiClaudeRequest(userText, pdfs, model));
+  for (var attempt = 0; attempt < 3; attempt++) {
+    var r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, payload: payload
+    });
+    var code = r.getResponseCode();
+    if (code === 200) return aiParseClaudeResponse(JSON.parse(r.getContentText()));
+    if (code !== 429 && code !== 529 && code < 500) break;
+    Utilities.sleep(2000 * (attempt + 1));
+  }
+  throw new Error('Claude API エラー ' + code + '：' + r.getContentText().slice(0, 300));
+}
+
 /** Daily cap on AI calls (cost control). Returns true and counts the call if under the cap. */
 function aiTakeBudget_(settings) {
   var props = PropertiesService.getScriptProperties();
@@ -299,10 +377,12 @@ function aiTakeBudget_(settings) {
 /** Run once from the editor to check the API key and model: logs what the AI reads from a sample. */
 function testAi() {
   var settings = getSettings_(getSpreadsheet_());
-  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
-  if (!apiKey) throw new Error('GEMINI_API_KEY が未設定です（プロジェクトの設定 → スクリプト プロパティ）');
+  var provider = aiProvider_(settings);
+  var apiKey = aiApiKey_(provider);
+  Logger.log('AIサービス: ' + provider.name + ' / モデル: ' + provider.model);
   var body = '株式会社サンプル商事の山田です。業務用ペーパータオルを15箱、2027年2月5日までにお願いします。注文番号はPO-1900です。';
-  var raw = callGemini_([{ text: aiUserText('注文', '2026-12-14', body, false) }], apiKey, settings.aiModel);
+  var text = aiUserText('注文', '2026-12-14', body, false);
+  var raw = provider.name === 'claude' ? callClaude_(text, [], apiKey, provider.model) : callGemini_([{ text: text }], apiKey, provider.model);
   Logger.log('AI raw: ' + JSON.stringify(raw));
   Logger.log('Checked: ' + JSON.stringify(validateAiResult(raw, body, { receivedAt: new Date() })));
 }

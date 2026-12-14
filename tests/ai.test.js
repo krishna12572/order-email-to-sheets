@@ -13,7 +13,7 @@ vm.createContext(ctx);
 for (const f of ['Config.js', 'Parser.js', 'Ai.js', 'Products.js', 'TestData.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src', f), 'utf8'), ctx, { filename: f });
 }
-const { parseOrderEmail, aiRoute, validateAiResult, aiGroundingProblems, aiParseResponse,
+const { aiClaudeRequest, aiParseClaudeResponse, parseOrderEmail, aiRoute, validateAiResult, aiGroundingProblems, aiParseResponse,
   buildProductMaster, matchProduct, applyProductMaster, normalizeProductName, SAMPLE_EMAILS, SAMPLE_PRODUCTS } = ctx;
 const REF = new Date('2026-12-09T13:57:00+09:00');
 const S = (i) => SAMPLE_EMAILS[i];
@@ -127,6 +127,22 @@ test('response parsing tolerates code fences', () => {
   const resp = { candidates: [{ content: { parts: [{ text: '```json\n{"company":"A"}\n```' }] } }] };
   assert.deepStrictEqual(plain(aiParseResponse(resp)), { company: 'A' });
   assert.throws(() => aiParseResponse({ candidates: [{ content: { parts: [] }, finishReason: 'SAFETY' }] }), /空/);
+});
+
+test('claude: request forces the record_order tool and attaches PDFs before the text', () => {
+  const req = plain(aiClaudeRequest('本文', ['QUJD'], 'claude-haiku-5-5'));
+  assert.strictEqual(req.model, 'claude-haiku-5-5');
+  assert.deepStrictEqual(req.tool_choice, { type: 'tool', name: 'record_order' });
+  assert.strictEqual(req.tools[0].input_schema.properties.review_reason.enum.length, 5);
+  assert.deepStrictEqual(req.messages[0].content.map((c) => c.type), ['document', 'text']);
+  assert.match(req.system, /PO-1111/); // the few-shot example travels in the system prompt
+});
+
+test('claude: tool input is extracted; a reply without it is an error', () => {
+  const input = { company: 'A', order_no: 'B', delivery_date_text: null, items: [], review_reason: 'other' };
+  const resp = { content: [{ type: 'text', text: '...' }, { type: 'tool_use', name: 'record_order', input }] };
+  assert.deepStrictEqual(plain(aiParseClaudeResponse(resp)), input);
+  assert.throws(() => aiParseClaudeResponse({ content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' }), /end_turn/);
 });
 
 // ---------------------------------------------------------------- product master

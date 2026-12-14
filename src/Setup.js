@@ -56,9 +56,10 @@ var SETTING_ROWS = [
   ['通知先メール', CONFIG.NOTIFY_EMAIL, '要確認・エラーのお知らせの送り先。空欄の場合はこのツールの所有者'],
   ['注文0件の日に通知', CONFIG.NO_ORDER_ALERT ? 'はい' : 'いいえ', '平日に注文メールが1件もない場合、夕方にお知らせします（はい／いいえ）'],
   ['マスタにない商品は要確認', CONFIG.REVIEW_UNKNOWN_PRODUCTS ? 'はい' : 'いいえ', '「商品マスタ」タブに登録がある場合、該当しない商品を要確認にします（はい／いいえ）'],
-  ['AI読み取り', CONFIG.AI_ENABLED ? 'はい' : 'いいえ', '文章で書かれた注文など、ルールで読めないメールだけをAI（Gemini API）で読み取り、本文と照合します。メール本文がGoogleのAPIに送信されます（実データには課金を有効にしたAPIキーを使用）。APIキーの設定が必要です（はい／いいえ）'],
+  ['AI読み取り', CONFIG.AI_ENABLED ? 'はい' : 'いいえ', '文章で書かれた注文など、ルールで読めないメールだけをAI（Gemini または Claude）で読み取り、本文と照合します。メール本文が選択したAIのAPIに送信されます（Geminiの実データには課金を有効にしたキーを使用）。APIキーの設定が必要です（はい／いいえ）'],
   ['PDF注文書の読み取り', CONFIG.AI_PDF_ENABLED ? 'はい' : 'いいえ', '添付PDFの注文書をAIで読み取ります。読み取った行は必ず「要確認」になります（はい／いいえ）'],
-  ['AIモデル', CONFIG.AI_MODEL, '使用するGeminiのモデル名'],
+  ['AIサービス', CONFIG.AI_PROVIDER, 'Gemini または Claude。キーはスクリプト プロパティに GEMINI_API_KEY または ANTHROPIC_API_KEY として保存'],
+  ['AIモデル', '', '空欄で標準モデル（Gemini: ' + CONFIG.AI_MODEL + ' / Claude: ' + CONFIG.AI_MODEL_CLAUDE + '）。変更する場合のみモデル名を入力'],
   ['AI上限（1日）', CONFIG.AI_DAILY_LIMIT, '1日にAIで読み取る最大件数（費用の上限管理）']
 ];
 
@@ -83,6 +84,7 @@ function ensureSettings_(ss) {
       r = idx + 2;
     }
     if (row[1] === 'はい' || row[1] === 'いいえ') st.getRange(r, 2).setDataValidation(yesNo);
+    if (row[0] === 'AIサービス') st.getRange(r, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['Gemini', 'Claude'], true).build());
   });
   st.getRange(2, 3, Math.max(st.getLastRow() - 1, 1), 1).setWrap(true);
 }

@@ -3,7 +3,7 @@
  * Day-to-day settings (search rule, notification address, alerts) live in the
  * spreadsheet's 設定 tab, so staff never need to open this editor.
  * The values below are only the defaults used when the 設定 tab is empty.
- * Secrets (the Gemini API key for AI mode) go in Script Properties as GEMINI_API_KEY, never here.
+ * Secrets (AI keys) go in Script Properties as GEMINI_API_KEY or ANTHROPIC_API_KEY, never here.
  */
 var CONFIG = {
   // Default Gmail search for order emails. For the demo: test emails with this subject.
@@ -47,7 +47,9 @@ var CONFIG = {
   // checked by code against the email before it is trusted.
   AI_ENABLED: false,
   AI_PDF_ENABLED: false,
-  AI_MODEL: 'gemini-3.8-flash',
+  AI_PROVIDER: 'Gemini',            // 'Gemini' or 'Claude'
+  AI_MODEL: 'gemini-3.8-flash',      // default when AIサービス = Gemini
+  AI_MODEL_CLAUDE: 'claude-haiku-5-5', // default when AIサービス = Claude
   AI_DAILY_LIMIT: 200,       // max AI calls per day (cost control)
   AI_MAX_PDF_BYTES: 10 * 1024 * 1024,
 
