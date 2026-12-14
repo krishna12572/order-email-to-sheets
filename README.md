@@ -1,84 +1,79 @@
-# order-email-to-sheets
+# Benchmark: rules vs. a Japanese LLM vs. a hybrid
 
-**受注メール（日本語・英語）をGoogleスプレッドシートへ自動転記するツール**
-Turns Japanese/English order emails into rows in a Google Sheet, and flags anything uncertain for a human to check.
+Reading an order email has one costly failure mode: an order that is entered automatically **but wrong**
+(a silent error). This benchmark measures, on a labeled set of 104 fictional emails, how much work each
+approach automates and how many silent errors it makes.
 
-Built with Google Apps Script. Runs inside your own Google account: no external server, and the standard version sends no email content to any external AI service (rule-based extraction).
+| System | How it works |
+| --- | --- |
+| `rule` | The project's rule-based parser (`src/Parser.js`). Fast, private, never guesses. |
+| `llm` | A local LLM through Ollama, by default ELYZA's [Llama-3-ELYZA-JP-8B](https://huggingface.co/elyza/Llama-3-ELYZA-JP-8B-GGUF), returning JSON that is validated before use. |
+| `hybrid` | Rules first; only emails the rules could not read go to the LLM. Replies, change/cancel requests and attachments always stay with a human. |
 
-> Demo video: _(add link)_ · All data in this repo is fictional.
+## Metrics
 
-## 機能 / Features
+- **Automation rate**: share of clean emails entered correctly with no human check.
+- **Silent errors**: emails entered automatically but wrong, plus must-review emails that were not flagged. Lower is better; the target is 0.
+- **Catch rate**: share of must-review emails (missing quantity, ambiguous or relative date, change or cancel request) that were flagged.
 
-| | |
-|---|---|
-| 抽出項目 / Fields | 会社名・注文番号・商品名・数量・納期 (Company, Order No, Product, Quantity, Delivery Date) |
-| 複数明細 / Multiple items | 1通に複数商品がある注文は、1商品＝1行で登録（`・商品 × 10箱`、`商品名1：/数量1：`、繰り返しラベル等） |
-| 言語・表記 / Formats | 日本語・英語、全角数字、【】ラベル、和暦（令和9年・R9.1.20）、年なし日付（1/20 → 受信日から年を推定）、曜日・「必着」付き |
-| 重複防止 / Duplicates | 処理済みメールIDを記録し二重登録しない。同じ会社＋同じ注文番号は「要確認」 |
-| 要確認 / Needs review | 項目不足・読めない数量・曖昧な日付・「最短」等の納期・返信／変更／キャンセル・添付ファイルは推測せず「要確認」（黄色）＋メール通知 |
-| 返信の扱い / Replies | 引用部分（`>`、`On … wrote:`、Gmail/Outlookの返信ヘッダー）と署名を除外して読み取り。転送メールは本文を保持 |
-| 確認フロー / Review flow | ステータス欄のプルダウン（OK／要確認／確認済み）。確認済みにすると緑色に |
-| 設定 / Settings | 「設定」タブで検索条件・通知先・0件通知を変更（エディタを開く必要なし） |
-| 監視 / Monitoring | 「状態」タブに最終実行・最終成功・件数を表示。エラー時・自動実行停止時・平日に注文0件の日はメールでお知らせ |
-| 安全性 / Safety | 同時実行ロック、件数・時間の上限（6分制限対策）、メールIDと注文データを同じ行に一括書き込み（途中停止でも重複しない）、列は見出し名で判定（列の並べ替えOK）、見出し行の自動修復 |
-| やらないこと / Never | 自動返信、金額の確定、推測による補完、添付ファイルの読み取り（標準版） |
+## Dataset
 
-## 対応メール形式の例 / Example emails
+`python bench/generate_dataset.py` writes `bench/data/emails.jsonl`: 104 emails with ground truth, fixed seed.
 
-```
-会社名：株式会社サンプル商事          Company: Example Trading Ltd.
-注文番号：PO-1004                    Order No: PO-2003
-納期：1/22(金)必着                    Delivery Date: Feb 10, 2027
+| Style | Emails | Example |
+| --- | --- | --- |
+| labeled | 14 | 会社名：… / 注文番号：… / 数量：12箱 |
+| list | 14 | ・養生テープ × 50巻, weekday and 必着 dates, signature with TEL |
+| english | 12 | Company: … / repeated Product and Quantity |
+| fullwidth | 8 | 【数量】：２０巻 |
+| reiwa | 8 | 令和9年1月29日, R9.1.29 |
+| prose | 20 | 「紙コップ 205mlを500個、2027年3月1日までに…」 (no labels) |
+| must review | 28 | missing quantity, 07/03/2027, 来週の金曜日, change request in a reply, cancel |
 
-・業務用ペーパータオル × 10箱          Product: Stainless Bottle 500ml
-・ゴミ袋 45L × 5袋                     Quantity: 100 pcs
-・ハンドソープ 詰替用 × 12本           Product: Glass Jar 1L
-                                      Quantity: 40 pcs
-```
+## Results
 
-## セットアップ / Setup
+All 104 emails. LLM: ELYZA's Llama-3-ELYZA-JP-8B (GGUF, Q4_K_M) through Ollama, run on a laptop CPU
+(Intel Core i5-8350U, 16 GB RAM, no GPU), about 35 seconds per email.
 
-```bash
-npm install -g @google/clasp
-clasp login
-# enable the Apps Script API: https://script.google.com/home/usersettings
-clasp create-script --type standalone --title "order-email-to-sheets" --rootDir src
-clasp push
-clasp open-script
-```
+| System | Clean emails automated correctly | Silent errors | Must-review emails caught | LLM calls |
+| --- | --- | --- | --- | --- |
+| rule | 74% | 0 | 100% | 0 |
+| llm | 89% | 0 | 100% | 104 |
+| **hybrid** | **93%** | **0** | **100%** | **38** |
 
-In the Apps Script editor:
-1. Run `setup()`: creates the spreadsheet (受注一覧 / 設定 / 状態 / ログ tabs), labels, a 10-minute trigger and a daily check. Approve the permissions.
-2. Run `sendSampleEmails()` to send 11 fictional test emails to yourself.
-3. Wait about 1 minute, then run `processOrderEmails()`.
-4. Open the spreadsheet link shown in the log.
+The hybrid automates the most while calling the LLM on only 38 of 104 emails: the rules read the structured
+emails instantly, and the LLM reads the free-form ones (15 of 20 prose emails, which the rules cannot read at all).
 
-Expected result: 15 rows. Multi-item orders become one row per item. 5 emails are `要確認` (missing quantity, duplicate order number, ambiguous date, change request in a reply, PDF attachment), and you get one summary email.
+## How the result was reached
 
-To stop automatic processing, run `stopAutomation()`. Run `setup()` again to restart (existing data and settings are kept).
+Each step was driven by a failure the benchmark exposed, not by guessing.
 
-## テスト / Tests
+| Step | Change | Result |
+| --- | --- | --- |
+| 1 | Rules only, first run | 58% automated, **8 silent errors**: items with an unknown unit (「養生テープ × 50巻」) were dropped |
+| 2 | Accept any unit after 「×」, flag unreadable item lines | 74% automated, 0 silent errors |
+| 3 | LLM asked to extract **and** convert dates to YYYY-MM-DD (10-email sample) | 38% automated: it returned null for 令和 and English dates and flagged simple emails |
+| 4 | **LLM extracts, code validates**: the LLM copies the date as written, the tested rule parser converts it; review reason from a fixed list; one worked example in the prompt | 89% (LLM) / 93% (hybrid), but **1 silent error** |
+| 5 | **Grounding check**: every product and quantity the LLM returns must be written in the email (a quantity next to its product, not a number from a name such as 「100サイズ」; no name cut off before a size; no more quantities in the email than items read) | 93% automated, **0 silent errors**, no correct answer flagged |
 
-```bash
-npm test   # 41 parser tests
-```
+The remaining silent error in step 4 was e059: the LLM shortened 「段ボール 100サイズ」 to 「段ボール」, which would
+have entered the wrong product. The grounding check flags it as a cut-off name. `--from-saved` re-scores the saved
+LLM answers, so step 5 was evaluated without re-running the model.
 
-## 構成 / Structure
+Limits: the emails are synthetic (written from templates), 104 is a small set, and every number here comes from this set
+only. Real client emails will be messier; the point of the benchmark is that each new failure can be measured the same way.
 
-```
-src/
-  Config.js     defaults per installation (day-to-day settings are in the 設定 tab)
-  Parser.js     rule-based extraction (pure functions, tested in Node)
-  Main.js       Gmail → Sheets job, status, alerts, daily check
-  Setup.js      setup, formatting and trigger management
-  TestData.js   fictional sample emails for the demo
-tests/
-  parser.test.js
-```
+## Run the LLM on your own computer
 
-## 制限事項 / Limitations
+1. Install Ollama: `winget install Ollama.Ollama` (or download it from ollama.com), then open a new terminal.
+2. Download ELYZA's model (about 5 GB; 16 GB of RAM recommended, no GPU required):
+   `ollama pull hf.co/elyza/Llama-3-ELYZA-JP-8B-GGUF`
+3. Quick check on 10 emails: `python bench/run_bench.py --systems rule,llm,hybrid --limit 10`
+4. Full run: `python bench/run_bench.py --systems rule,llm,hybrid`
+5. Re-score the saved answers after changing validation (no model calls): `python bench/run_bench.py --systems rule,llm,hybrid --from-saved`
 
-- Each installation is tuned to the client's actual email formats. Very free-form emails will be flagged 要確認 rather than read.
-- Attachments (PDF/Excel order forms) are detected and flagged, but not read, in the standard version.
-- Revised or cancelled orders are flagged for a human to update. The tool never edits or deletes existing rows.
-- Google Apps Script quotas apply (6 minutes per run; daily limits differ between free Gmail and Google Workspace).
+Results go to `bench/results/` (`results.md`, `scores.json`, `chart.png`, and one predictions file per system,
+so every error can be inspected). If the 8B model is too slow on your machine, try a smaller one, for example
+`--model qwen2.5:3b` after `ollama pull qwen2.5:3b`, and report both.
+
+`--backend mock` answers from the ground truth. It only tests that the pipeline runs; never report its numbers.
