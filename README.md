@@ -1,4 +1,5 @@
 # order-email-to-sheets
+![Tests](https://github.com/krishna12572/order-email-to-sheets/actions/workflows/test.yml/badge.svg)
 
 **受注メール（日本語・英語）をGoogleスプレッドシートへ自動転記するツール**
 Turns Japanese/English order emails into rows in a Google Sheet, and flags anything uncertain for a human to check.
