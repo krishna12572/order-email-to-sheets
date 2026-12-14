@@ -24,5 +24,57 @@
     "avg_seconds_per_llm_call": null,
     "llm_calls": 0,
     "silent_error_cases": []
+  },
+  "llm": {
+    "clean_emails": 76,
+    "must_review_emails": 28,
+    "automation_rate": 0.8947368421052632,
+    "auto_correct": 68,
+    "flagged_clean": 8,
+    "silent_errors": 0,
+    "catch_rate": 1.0,
+    "field_accuracy": {
+      "company": 1.0,
+      "order_no": 1.0,
+      "delivery_date": 1.0,
+      "items": 0.8947368421052632
+    },
+    "auto_by_style": {
+      "english": "11/12",
+      "fullwidth": "8/8",
+      "labeled": "14/14",
+      "list": "12/14",
+      "prose": "15/20",
+      "reiwa": "8/8"
+    },
+    "avg_seconds_per_llm_call": 34.71,
+    "llm_calls": 104,
+    "silent_error_cases": []
+  },
+  "hybrid": {
+    "clean_emails": 76,
+    "must_review_emails": 28,
+    "automation_rate": 0.9342105263157895,
+    "auto_correct": 71,
+    "flagged_clean": 5,
+    "silent_errors": 0,
+    "catch_rate": 1.0,
+    "field_accuracy": {
+      "company": 1.0,
+      "order_no": 1.0,
+      "delivery_date": 1.0,
+      "items": 0.9342105263157895
+    },
+    "auto_by_style": {
+      "english": "12/12",
+      "fullwidth": "8/8",
+      "labeled": "14/14",
+      "list": "14/14",
+      "prose": "15/20",
+      "reiwa": "8/8"
+    },
+    "avg_seconds_per_llm_call": 33.27,
+    "llm_calls": 38,
+    "silent_error_cases": []
   }
 }

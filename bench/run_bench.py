@@ -35,29 +35,35 @@ DATA = HERE / "data" / "emails.jsonl"
 OUT = HERE / "results"
 
 # ------------------------------------------------------------------ LLM prompt and output schema
-SYSTEM_PROMPT = """あなたは受注メールから注文情報を取り出すアシスタントです。
-次のルールを必ず守ってください。
-- 本文に書かれている情報だけを使い、推測で補わない。
-- 納期は YYYY-MM-DD 形式。年が書かれていない日付、「来週」「月末」「最短」などの相対表現、
-  01/02/2027 のように月と日の順番が判断できない日付は null にし、needs_review を true にする。
-- 数量が書かれていない商品は quantity を null にし、needs_review を true にする。
-- 注文の変更・キャンセルの依頼、返信で引用された過去の注文は新しい注文として扱わず、needs_review を true にする。
-- 少しでも自信がない場合は needs_review を true にし、reason に理由を短く書く。
-- 出力は指定された JSON のみ。"""
+# Design: the LLM only EXTRACTS what is written; tested code VALIDATES and converts.
+# (First run: asking the model to convert dates itself made it return null for 令和 / English dates.)
+REVIEW_REASONS = ["none", "missing_quantity", "unclear_date", "change_or_cancel", "other"]
+
+SYSTEM_PROMPT = """あなたは受注メールから注文情報を書き出すアシスタントです。
+- 本文に書かれている文字をそのまま書き出し、推測で補ったり変換したりしない。
+- delivery_date_text には、納期として書かれている文字列をそのまま入れる（例:「令和9年3月20日」「4 Feb 2027」「来週の金曜日」）。書かれていなければ null。
+- items には注文された商品だけを入れる。quantity は数字のみ（単位は不要）。数量が書かれていなければ null。
+- review_reason は次のどれか1つ:
+  none（通常の注文）/ missing_quantity（数量がない商品がある）/ unclear_date（納期が相対表現・年がない・月日の順が不明）/
+  change_or_cancel（既存注文の変更・キャンセル依頼、返信の引用は新しい注文ではない）/ other（その他、人の確認が必要）
+- 出力はJSONのみ。"""
+
+FEW_SHOT_USER = "受信日: 2026-12-09\n件名: 注文\n\n本文:\n株式会社テスト商事の佐藤です。A4コピー用紙を20箱、令和9年1月15日までにお願いします。注文番号はPO-1111です。"
+FEW_SHOT_ANSWER = json.dumps({"company": "株式会社テスト商事", "order_no": "PO-1111", "delivery_date_text": "令和9年1月15日",
+                              "items": [{"product": "A4コピー用紙", "quantity": 20}], "review_reason": "none"}, ensure_ascii=False)
 
 SCHEMA = {
     "type": "object",
     "properties": {
         "company": {"type": ["string", "null"]},
         "order_no": {"type": ["string", "null"]},
-        "delivery_date": {"type": ["string", "null"]},
+        "delivery_date_text": {"type": ["string", "null"]},
         "items": {"type": "array", "items": {"type": "object", "properties": {
             "product": {"type": "string"}, "quantity": {"type": ["integer", "null"]}},
             "required": ["product", "quantity"]}},
-        "needs_review": {"type": "boolean"},
-        "reason": {"type": "string"},
+        "review_reason": {"type": "string", "enum": REVIEW_REASONS},
     },
-    "required": ["company", "order_no", "delivery_date", "items", "needs_review", "reason"],
+    "required": ["company", "order_no", "delivery_date_text", "items", "review_reason"],
 }
 
 
@@ -84,7 +90,9 @@ def ollama_chat(email, model, host):
     req = {
         "model": model, "stream": False, "format": SCHEMA,
         "options": {"temperature": 0},
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}],
+        "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                     {"role": "user", "content": FEW_SHOT_USER}, {"role": "assistant", "content": FEW_SHOT_ANSWER},
+                     {"role": "user", "content": user}],
     }
     data = json.dumps(req).encode("utf-8")
     r = urllib.request.urlopen(urllib.request.Request(f"{host}/api/chat", data=data,
@@ -95,57 +103,179 @@ def ollama_chat(email, model, host):
 def mock_llm(email, *_):
     """PIPELINE TEST ONLY: answers from the ground truth. Never report these numbers as results."""
     t = email["truth"]
-    return {"company": t["company"], "order_no": t["order_no"], "delivery_date": t["delivery_date"],
-            "items": t["items"], "needs_review": t["needs_review"], "reason": t["reason"]}
+    reason = "none" if not t["needs_review"] else {"missing_quantity": "missing_quantity", "change_request": "change_or_cancel",
+                                                     "cancel_request": "change_or_cancel"}.get(t["reason"], "unclear_date")
+    return {"company": t["company"], "order_no": t["order_no"], "delivery_date_text": t["delivery_date"],
+            "items": t["items"], "review_reason": reason}
 
 
-def validate_llm(raw):
-    """Never trust the model's JSON blindly: check types and values, flag anything off."""
+def to_int(q):
+    """The model sometimes returns "500" or "500箱": keep the number if that is all there is."""
+    if isinstance(q, bool):
+        return None
+    if isinstance(q, int):
+        return q if q > 0 else None
+    m = re.fullmatch(r"\s*([0-9,]+)\s*\D{0,6}\s*", unicodedata.normalize("NFKC", str(q or "")))
+    if not m:
+        return None
+    n = int(m.group(1).replace(",", ""))
+    return n if n > 0 else None
+
+
+# Numbers that are part of a size or spec, not a quantity: "100サイズ", "205ml", "1L", "45L".
+SPEC_SUFFIX = r"(?:サイズ|ml|l|cm|mm|kg|g|号|インチ|w|v|%)"
+JA_UNITS = r"(?:個|点|箱|ケース|本|枚|袋|セット|台|冊|缶|パック|組|足|巻|ロール|束)"
+
+
+def flat(text):
+    """NFKC + lowercase + no spaces + no thousands commas, so 「段ボール 100サイズ」 == 「段ボール100サイズ」, 1,200 == 1200."""
+    t = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or "")).lower())
+    return re.sub(r"(?<=[0-9]),(?=[0-9]{3})", "", t)
+
+
+NUMBER = re.compile(r"(?<![0-9])([0-9]+)(?![0-9])")
+
+
+def first_quantity_after(text):
+    """First number that is not a size/spec (skips 100サイズ, 205ml, 1L)."""
+    for m in NUMBER.finditer(text):
+        if not re.match(SPEC_SUFFIX, text[m.end():]):
+            return int(m.group(1))
+    return None
+
+
+def quantity_matches(body_flat, product_flat, qty):
+    """For each place the product is written: the first real number after it (Japanese / labeled style)
+    or the number right before it (English: "send us 1200 Glass Jar 1L") must equal qty."""
+    start = 0
+    while True:
+        i = body_flat.find(product_flat, start)
+        if i < 0:
+            return False
+        after = body_flat[i + len(product_flat): i + len(product_flat) + 40]
+        before = body_flat[max(0, i - 15): i]
+        if first_quantity_after(after) == qty:
+            return True
+        m = re.search(r"(?<![0-9])([0-9]+)(?:pcs|units?|boxes?|x|×)?$", before)
+        if m and int(m.group(1)) == qty:
+            return True
+        start = i + 1
+
+
+def grounding_problems(body, items):
+    """Checks that what the LLM returned is actually written in the email:
+    - each product name appears in the email and is not cut off before a size ("段ボール" + "100サイズ")
+    - its quantity is the number written next to it, not a number from a product name
+    - the email does not mention more quantities (「10枚」) than the LLM returned items."""
     problems = []
-    d = raw.get("delivery_date")
-    if d is not None:
-        try:
-            date.fromisoformat(d)
-        except (TypeError, ValueError):
-            problems.append(f"invalid date {d!r}")
-            d = None
+    b = flat(body)
+    for it in items:
+        pf = flat(it["product"])
+        if not pf or pf not in b:
+            problems.append(f"product not found in email: {it['product']!r}")
+            continue
+        if all(re.match(r"[0-9]+" + SPEC_SUFFIX, b[k + len(pf):]) for k in [m.start() for m in re.finditer(re.escape(pf), b)]):
+            problems.append(f"product name looks cut off: {it['product']!r}")
+        if it["quantity"] is not None and not quantity_matches(b, pf, it["quantity"]):
+            problems.append(f"quantity {it['quantity']} is not the number written next to {it['product']!r}")
+    ja_qtys = re.findall(r"(?<![0-9])[0-9][0-9,]*" + JA_UNITS, unicodedata.normalize("NFKC", body))
+    if len(ja_qtys) > len(items):
+        problems.append(f"email mentions {len(ja_qtys)} quantities but only {len(items)} items were read")
+    return problems
+
+
+def validate_llm(raw, date_value, body=""):
+    """Never trust the model's JSON blindly: check every field, flag anything off.
+    date_value is the delivery date converted by the tested rule parser (None if unclear)."""
+    problems = []
     items = []
     for it in raw.get("items") or []:
-        q = it.get("quantity")
-        if not isinstance(q, int) or q <= 0:
-            problems.append(f"bad quantity for {it.get('product')!r}")
-            q = None
-        items.append({"product": str(it.get("product", "")).strip(), "quantity": q})
+        name = str(it.get("product", "")).strip()
+        if not name or name in ("needs_review", "review_reason", "items"):
+            problems.append("malformed item")
+            continue
+        q = to_int(it.get("quantity"))
+        if q is None:
+            problems.append(f"no valid quantity for {name!r}")
+        items.append({"product": name, "quantity": q})
     if not items:
         problems.append("no items")
     for k in ("company", "order_no"):
         if not raw.get(k):
             problems.append(f"missing {k}")
-    if d is None:
-        problems.append("no delivery date")
-    needs_review = bool(raw.get("needs_review")) or bool(problems)
-    reasons = ([raw.get("reason")] if raw.get("reason") else []) + problems
-    return {"company": raw.get("company"), "order_no": raw.get("order_no"), "delivery_date": d,
-            "items": items, "needs_review": needs_review, "reasons": reasons}
+    if date_value is None:
+        problems.append(f"delivery date not usable: {raw.get('delivery_date_text')!r}")
+    if body and items:
+        problems += grounding_problems(body, items)
+    reason = raw.get("review_reason") if raw.get("review_reason") in REVIEW_REASONS else "other"
+    reasons = ([reason] if reason != "none" else []) + problems
+    return {"company": raw.get("company"), "order_no": raw.get("order_no"), "delivery_date": date_value,
+            "delivery_date_text": raw.get("delivery_date_text"), "items": items,
+            "needs_review": bool(reasons), "reasons": reasons}
 
 
-def run_llm(emails, model, host, backend):
+def cleaned_body(e):
+    """The text the products must be found in (the email body as received)."""
+    return e["body"]
+
+
+def parse_dates(rows):
+    """rows: [{id, text, received_at}] -> {id: 'YYYY-MM-DD' or None}, using src/Parser.js via date_parse.js."""
+    if not rows:
+        return {}
+    payload = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
+    proc = subprocess.run(["node", str(HERE / "date_parse.js")], input=payload.encode("utf-8"),
+                          capture_output=True, check=True)
+    out = {}
+    for line in proc.stdout.decode("utf-8").splitlines():
+        r = json.loads(line)
+        out[r["id"]] = None if r["asap"] else r["value"]
+    return out
+
+
+def load_saved_raw():
+    """Raw LLM answers from the last run (bench/results/predictions_llm.jsonl): re-score without re-running the model."""
+    path = OUT / "predictions_llm.jsonl"
+    saved = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        r = json.loads(line)
+        saved[r["id"]] = (r.get("raw") or {"error": "no raw answer saved"}, r.get("seconds"))
+    return saved
+
+
+def run_llm(emails, model, host, backend, saved=None):
     call = mock_llm if backend == "mock" else ollama_chat
-    out, total = {}, 0.0
-    for n, e in enumerate(emails, 1):
+    raw, secs, total = {}, {}, 0.0
+    if saved is not None:
+        for e in emails:
+            raw[e["id"]], secs[e["id"]] = saved.get(e["id"], ({"error": "not in saved run"}, None))
+        emails_to_call = []
+    else:
+        emails_to_call = emails
+    for n, e in enumerate(emails_to_call, 1):
         t0 = time.time()
         try:
-            r = validate_llm(call(e, model, host))
+            raw[e["id"]] = call(e, model, host)
         except Exception as ex:  # model or JSON failure -> a human checks it
-            r = {"company": None, "order_no": None, "delivery_date": None, "items": [],
-                 "needs_review": True, "reasons": [f"llm error: {ex}"]}
-        r["seconds"] = round(time.time() - t0, 2)
-        total += r["seconds"]
-        r["id"] = e["id"]
-        out[e["id"]] = r
-        left = (len(emails) - n) * total / n / 60
-        print(f"\r  llm {n}/{len(emails)}  avg {total / n:.1f}s/email  ~{left:.0f} min left   ", end="", file=sys.stderr)
-    print(file=sys.stderr)
+            raw[e["id"]] = {"error": str(ex)}
+        secs[e["id"]] = round(time.time() - t0, 2)
+        total += secs[e["id"]]
+        left = (len(emails_to_call) - n) * total / n / 60
+        print(f"\r  llm {n}/{len(emails_to_call)}  avg {total / n:.1f}s/email  ~{left:.0f} min left   ", end="", file=sys.stderr)
+    if emails_to_call:
+        print(file=sys.stderr)
+    dates = parse_dates([{"id": e["id"], "text": raw[e["id"]].get("delivery_date_text") or "",
+                          "received_at": e["received_at"]} for e in emails])
+    out = {}
+    for e in emails:
+        r = raw[e["id"]]
+        if "error" in r:
+            v = {"company": None, "order_no": None, "delivery_date": None, "items": [],
+                 "needs_review": True, "reasons": [f"llm error: {r['error']}"]}
+        else:
+            v = validate_llm(r, dates.get(e["id"]), cleaned_body(e))
+        v.update(id=e["id"], seconds=secs[e["id"]], raw=r)
+        out[e["id"]] = v
     return out
 
 
@@ -282,7 +412,9 @@ def main():
     ap.add_argument("--model", default="hf.co/elyza/Llama-3-ELYZA-JP-8B-GGUF")
     ap.add_argument("--host", default="http://localhost:11434")
     ap.add_argument("--backend", choices=["ollama", "mock"], default="ollama")
-    ap.add_argument("--limit", type=int, default=0, help="use only the first N emails (quick check)")
+    ap.add_argument("--limit", type=int, default=0, help="use only N emails, spread across all styles (quick check)")
+    ap.add_argument("--from-saved", action="store_true",
+                    help="re-score the raw LLM answers saved by the last run instead of calling the model again")
     args = ap.parse_args()
 
     emails = load_emails()
@@ -291,7 +423,8 @@ def main():
         step = max(1, len(emails) // args.limit)
         emails = emails[::step][:args.limit]
     systems = [s.strip() for s in args.systems.split(",")]
-    llm_fn = lambda es: run_llm(es, args.model, args.host, args.backend)
+    saved = load_saved_raw() if args.from_saved else None
+    llm_fn = lambda es: run_llm(es, args.model, args.host, args.backend, saved)
 
     preds, results = {}, {}
     rule_out = run_rule(emails) if ("rule" in systems or "hybrid" in systems) else None
