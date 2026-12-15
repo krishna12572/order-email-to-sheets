@@ -6,7 +6,9 @@ Turns Japanese/English order emails into rows in a Google Sheet, and flags anyth
 
 Built with Google Apps Script. Runs inside your own Google account: no external server. The standard version is rule-based and sends no email content to any AI service. **Optional AI mode** (Gemini or Claude API) reads only the emails the rules can't, and every AI answer is checked against the email by code.
 
-> Demo video: _(add link)_ · All data in this repo is fictional.
+[![Demo video (1:39)](https://img.youtube.com/vi/X54GHKIGAhM/maxresdefault.jpg)](https://youtu.be/X54GHKIGAhM)
+
+▶ **[デモ動画 / Demo video (1:39)](https://youtu.be/X54GHKIGAhM)**: 13 sample emails → sheet, AI and PDF reading, review flags, dashboard. All data in this repo is fictional.
 
 ### スクリーンショット / Screenshots (demo run, fictional data)
 
