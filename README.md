@@ -9,9 +9,9 @@ Gmailに届いた注文メールを読み取り、1商品＝1行でスプレッ�
 
 Google Apps Scriptで作られており、お客様ご自身のGoogleアカウント内で動作します（外部サーバー不要）。標準版はルールベースで、メール本文をAIサービスに送信しません。**オプションのAIモード**（Gemini または Claude API）を有効にすると、ルールで読めないメールだけをAIが読み取り、その答えはすべてコードが本文と照合します。
 
-[![デモ動画（1:39）](https://img.youtube.com/vi/X54GHKIGAhM/maxresdefault.jpg)](https://youtu.be/X54GHKIGAhM)
+[![デモ動画（1:39）](https://img.youtube.com/vi/w7d6C7DBz3E/maxresdefault.jpg)](https://youtu.be/w7d6C7DBz3E)
 
-▶ **[デモ動画（1:39）](https://youtu.be/X54GHKIGAhM)**：サンプルメール13通 → スプレッドシート、AI・PDFの読み取り、要確認の表示、ダッシュボードまで。このリポジトリのデータはすべて架空のものです。
+▶ **[デモ動画（1:39）](https://youtu.be/w7d6C7DBz3E)**：サンプルメール13通 → スプレッドシート、AI・PDFの読み取り、要確認の表示、ダッシュボードまで。このリポジトリのデータはすべて架空のものです。
 
 ### スクリーンショット（デモ実行・架空データ）
 
@@ -167,7 +167,7 @@ bench/          ルール vs LLM vs ハイブリッドのベンチマーク（�
 
 Built with Google Apps Script. Runs inside your own Google account: no external server. The standard version is rule-based and sends no email content to any AI service. **Optional AI mode** (Gemini or Claude API) reads only the emails the rules can't, and every AI answer is checked against the email by code.
 
-▶ **[Demo video (1:39)](https://youtu.be/X54GHKIGAhM)**: 13 sample emails → sheet, AI and PDF reading, review flags, dashboard. All data in this repo is fictional.
+▶ **[Demo video (1:39)](https://youtu.be/w7d6C7DBz3E)**: 13 sample emails → sheet, AI and PDF reading, review flags, dashboard. All data in this repo is fictional.
 
 > The tool is built for Japanese businesses, so its screens and sheet tabs are in Japanese. Where a Japanese label is needed below, it is shown in `code` with its meaning.
 
